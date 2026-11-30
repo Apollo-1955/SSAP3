@@ -7,6 +7,7 @@ flowchart LR
         SVC["AirPodsService: SSAP3 Motion thread"]
         BLE["BLE advertisement scanner"]
     end
+    COMP(("Companion device<br/>(optional, paired)"))
     subgraph Kernel["Kernel (Microsoft-signed only)"]
         DRV["ssap3aap.sys: AACP L2CAP transport"]
     end
@@ -16,8 +17,9 @@ flowchart LR
     end
     UI <--> SVC
     BLE --> UI
-    SVC <-->|"IOCTL v2"| DRV
+    SVC <-->|"IOCTL protocol v4"| DRV
     DRV <-->|"PSM 0x1001"| AirPods(("AirPods Pro 3"))
+    SVC <-->|"TCP opened by SSAP3, HMAC + AES-GCM"| COMP
     SVC -->|"v2 state record"| STATE["%ProgramData%\SSAP3\Runtime\head-pose.bin"]
     STATE -->|"read-only map, validated"| DSP
     EQ --> DSP --> OUT["AirPods A2DP stereo endpoint"]
@@ -37,15 +39,30 @@ flowchart LR
 
 ## Motion pipeline
 
+The motion source is a setting (`MotionSource`): the **AirPods sensors**
+through the driver (default), a paired **companion** device
+(`docs/COMPANION_PROTOCOL.md`), or the **simulator**, which is always labelled
+as simulated. The steps below are the AirPods-sensor path.
+
 1. The driver queues each inbound AACP packet with `KeQueryInterruptTime()`.
 2. The motion thread polls every 5 ms while tracking, using a
    high-resolution waitable timer, and converts the kernel timestamp into
    the same clock (`QueryInterruptTime`). It records driver-to-app latency
    (median and p95) for diagnostics.
-3. `HeadTrackingFrameParser` strictly validates the frame. An
-   `IOrientationDecoder` turns the opaque fields into a unit quaternion. The
-   only decoder today is LibrePods' heuristic, **marked unverified**, with
-   per-axis invert options.
+3. `HeadTrackingFrameParser` strictly validates the frame: the opcode `0x17`
+   SensorDataWX message, parsed as protobuf
+   (`HARDWARE_COMPATIBILITY.md`, *Motion protocol*).
+   `DeviceMotionOrientationDecoder` then:
+   - reads the fused attitude quaternion (Q15, `w` implied);
+   - takes yaw as the twist about world Z of the rotation since the first
+     sample, which does not depend on how the bud sits in the ear;
+   - adds pitch and roll only after a guided nod calibration has found the
+     head's left-right axis (yaw only otherwise);
+   - re-anchors when a jump of more than 30° cannot be explained by the
+     measured rotation rate (bud switch or stream restart).
+
+   It has per-axis invert options and is **marked unverified** until it has
+   been seen working on AirPods Pro 3.
 4. `HeadPoseEstimator`:
    - averages the first samples into the "forward" reference (recenter);
    - smooths with a timestamp-aware One-Euro filter applied through SLERP;

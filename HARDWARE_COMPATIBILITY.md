@@ -118,7 +118,10 @@ Report layout:
 Decoding and stream control:
 
 - **Yaw** is the twist of `q · conj(q_start)` about world Z. It does not
-  depend on how the bud sits in the ear. Pitch and roll are not decoded yet.
+  depend on how the bud sits in the ear. Pitch and roll need the head's
+  left-right axis, which a guided nod calibration finds (added 2026-11-13,
+  CI run #16; tested with simulated mountings only). Without it, only yaw is
+  decoded.
 - **Start/stop command:**
   `08 <id> 42 0B 08 <service> 10 02 1A 05 01 <u32 interval µs>`, with
   interval 0 to stop. SSAP3 asks for 50 Hz.

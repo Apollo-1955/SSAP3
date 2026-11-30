@@ -79,9 +79,14 @@ Installation and removal are covered in [docs/INSTALL.md](docs/INSTALL.md).
 
 - AirPods Pro 3 support is **not hardware-verified** yet. See
   `HARDWARE_COMPATIBILITY.md`.
-- The AirPods head-tracking packet carries opaque orientation values, not a
-  documented quaternion. SSAP3 converts them into quaternions with a decoder
-  that is clearly labelled as unverified.
+- Apple does not document the AirPods motion stream. SSAP3 decodes it from
+  community research (the RTBuddy SensorDataWX message: a Q15 attitude
+  quaternion; yaw is the twist about gravity; pitch and roll after a guided
+  nod calibration). Independent projects confirmed that layout on other
+  AirPods models. SSAP3's tests parse synthetic packets in it and match the
+  published start/stop commands byte for byte, but the stream has **never
+  been seen from AirPods Pro 3**. Until it has, the decoder is labelled
+  unverified. Details: `HARDWARE_COMPATIBILITY.md`, *Motion protocol*.
 - WASAPI exclusive-mode and ASIO streams bypass endpoint effects, so SSAP3
   cannot process them.
 - Classic Bluetooth cannot carry A2DP stereo and the AirPods microphone at the
