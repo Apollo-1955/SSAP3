@@ -59,8 +59,9 @@ What follows from this:
   on. Any production AAP driver must therefore be HVCI-compatible and
   Microsoft-signed.
 
-To capture the AirPods Pro 3 advertisement, turn Bluetooth on, open the case
-near the PC, and run `SSAP3-TransportProbe --ble 30`. The output redacts
+To capture the AirPods Pro 3 advertisement, turn Bluetooth on, put both buds
+in the case and open it near the PC, and run `SSAP3-TransportProbe --ble 30`.
+The case level is sent only while the buds are in the open case (see below). The output redacts
 addresses.
 
 ### BLE capture, 2026-12-06
@@ -123,6 +124,20 @@ After the user reinstalled the app with the lock, its panel still changed
   can read up to 9 points low. A level of 65–69 % reading 60 % would
   confirm rounding down rather than to the nearest step. The user gave the
   range only, so that is **not yet confirmed**.
+
+**When the case battery is sent (2026-12-07, `fcd24cc` installed).** These
+are two short read-only captures, taken the same way as above.
+
+| Where the buds were | User's pair | Case value |
+| --- | --- | --- |
+| Both in ear, lid open (15 s) | Strongest sender (about −59 dBm), L 60 / R 60, 17 messages | `0xF` (unknown) in every message |
+| Both in the open case, next to the PC (10 s) | Two addresses (likely one per bud), −26 and −29 dBm, L 60 / R 60 | `9` (90 %) |
+
+- The case level arrived only while the buds sat in the open case. With
+  the buds in the user's ears, opening the lid sent no case value.
+- With the buds in the case, the panel showed a live 90 %. SSAP3 wrote it to
+  `settings.json` at once (00:07:41), while it was still running. Before
+  `fcd24cc`, it was written only when the app exited cleanly.
 
 ## Feature matrix for AirPods Pro 3
 
