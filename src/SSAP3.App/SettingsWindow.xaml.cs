@@ -22,7 +22,13 @@ public partial class SettingsWindow : Window
     private readonly List<TextBlock> _scoreValues = [];
     private readonly List<RadioButton> _letterButtons = [];
     private BlindListeningTest? _test;
-    private bool _loading;
+
+    // True until LoadFromSettings has run. While InitializeComponent builds the
+    // controls, a slider whose Minimum is above 0 (the bass crossover's is 60)
+    // coerces its value and raises ValueChanged before the later controls
+    // exist. The handlers must ignore that, or they would dereference controls
+    // that are still null and overwrite the saved soundstage with defaults.
+    private bool _loading = true;
     private bool _scoresLoading;
 
     internal SettingsWindow(MainWindow owner)
