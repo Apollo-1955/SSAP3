@@ -9,6 +9,12 @@ SSAP3 keeps that project's license (`LICENSE`, GPL-3.0-or-later) and its
 history in this repository's git log. Changes made since the fork are
 described in `CHANGELOG.md` and `DEVELOPMENT_STATUS.md`.
 
+`audio/SSAP3Spatializer/upstream_fixed_reference.h` is a test-only port of
+the Fixed-mode DSP in upstream's engine 2.4.0
+(`audio/SoundStageSpatializer/soundstage_spatializer.cpp` at upstream
+commit `114143c`). The engine smoke test uses it to check that SSAP3's
+Original preset produces the same output. It is not built into the plug-in.
+
 ## Protocol research
 
 SSAP3's AirPods advertisement parser, AACP packet definitions, KMDF bridge

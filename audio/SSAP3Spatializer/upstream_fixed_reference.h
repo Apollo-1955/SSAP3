@@ -2,7 +2,7 @@
 //
 // Ported from SoundStage 0.4.0 (capriqqw/soundstage-for-airpods, upstream
 // commit 114143c, audio/SoundStageSpatializer/soundstage_spatializer.cpp,
-// engine 2.4.0), GPL-3.0 like the rest of this fork. Only the Fixed path is
+// engine 2.4.0), GPL-3.0-or-later like the rest of this fork. Only the Fixed path is
 // kept: the state file, the VST plumbing and the head-tracked yaw/pitch input
 // are removed. In Fixed mode upstream forces yaw and pitch to 0, so the
 // smoothing below always stays at 0; it is kept so the maths reads like the

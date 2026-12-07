@@ -342,6 +342,56 @@ keep the chosen renderer:
 - These values follow common mixing practice. They are **not** a
   measurement of what sounds best, and nobody has listened to them yet.
 
+**Original** (added after 2.8.0, engine unchanged) is the Fixed mode of the
+project SSAP3 was forked from: SoundStage 0.4.0, engine 2.4.0, upstream
+commit `114143c`. The owner asked for that feature "exactly with its same
+setup". Unlike Punch and Immersive it also sets the renderer, because
+upstream only had one:
+
+| Preset | Renderer | Angle | Distance | Height | Room | Intensity | Bass centred |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Original | Classic | ±38° | 1.0 m | 0° | 1.0 | 100 % | no |
+
+Why these values reproduce upstream:
+
+- Upstream's Fixed mode sets yaw and pitch to 0 and renders two sources at
+  −38° and +38° with the parametric model. That is: an ITD of
+  lateral × 0.67 ms; far-ear gain 0.59 − 0.19·lateral − 0.06·rear and
+  near-ear gain 0.72 + 0.14·lateral − 0.04·rear; and one-pole head-shadow
+  low-passes. The direct path is trimmed by 0.65, and the room is added as
+  0.285 × early reflections plus 0.16 × a 4-line FDN. The output is clamped
+  to ±1.
+- SSAP3's Classic renderer is that model with elevation terms added
+  (height brightness, a far-ear cutoff clamp raised from 7.6 to 8.8 kHz, and
+  cos(elevation) on the ITD). At 0° elevation and ±38° none of them change
+  anything. The far-ear cutoff is 4.6 kHz, inside both clamps. At 1 m the
+  distance gain is 1; room 1.0 gives the same 0.285 and 0.16 mixes; and
+  with the crossover at 0 the centred-bass blend is 0.
+- The only differences left are float rounding (SSAP3 computes the angle
+  from a head-relative vector, and sums in a different order) and SSAP3's
+  25 ms fade-in from Off. Upstream instead resets its DSP and switches at
+  once.
+- **Smoke test.** `audio/SSAP3Spatializer/upstream_fixed_reference.h` is a
+  test-only port of upstream's Fixed path, attributed and GPL-3.0. It keeps
+  upstream's arithmetic and drops only the state file and VST plumbing.
+  `spatializer_smoke.cpp` streams noise and tones through both, at 48 and
+  44.1 kHz in 480- and 128-sample blocks. It requires a maximum sample
+  difference below 1e-4 from 50 ms on, and that ±30° does *not* match.
+  It prints the difference and the original's K-weighted loudness against
+  the input. **CI run #53:** the largest difference was 9.4e-7, which is
+  float rounding (about −107 dB relative to the noise's 0.2 peak); ±30°
+  differs by 0.086.
+- **Setup.** Upstream's Fixed mode runs as a VST plug-in in Equalizer APO,
+  post-mix on the AirPods endpoint, and the app turns Windows Sonic off
+  first. SSAP3 does the same (§6, S-23 to S-28). Upstream's driver
+  installer turns on test-signing, adds its certificate to the machine's
+  Root and TrustedPublisher stores, and refuses to run with Secure Boot on.
+  That serves the head-tracking driver, not the Fixed sound, and SSAP3
+  does not copy it (§6).
+- Upstream has no loudness make-up, so Original is as much quieter than Off
+  as upstream is: 6.19 dB K-weighted on broadband noise (run #53). The
+  Measured renderer at ±30° measures −5.83 dB on plain RMS.
+
 ### 5.8 Blind listening test with level match
 
 Settings → **Listening test**. SSAP3 plays the friend who switches
@@ -451,7 +501,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
 
 ## 7. Testing
 
-- **xUnit: 264 tests** (2026-12-07), all passing. They cover:
+- **xUnit: 267 tests** (2026-12-07), all passing. They cover:
   - protocol parsing and the command builder;
   - the decoder and calibration;
   - the simulator pipeline and dropout and recovery states;
@@ -460,7 +510,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
   - loopback TCP sessions;
   - the AirPods-sensor provider;
   - battery display filtering and saving;
-  - centred bass, the presets and the blind listening test (shared-state
+  - centred bass, the presets (including Original) and the blind listening test (shared-state
     fields, shuffle, preferences, ties and reveal);
   - randomized robustness.
 - **CI** runs these plus the C++ engine tests, the driver build and

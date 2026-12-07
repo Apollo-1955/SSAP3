@@ -101,6 +101,11 @@ Installation and removal are covered in [docs/INSTALL.md](docs/INSTALL.md).
   practice, not measured optima. The blind listening test matches loudness
   with a standard weighting (ITU-R BS.1770), which is close to, but not the
   same as, how loud each setting sounds to you.
+- The Original preset reproduces SoundStage's own Fixed mode (Classic
+  renderer, ±38°, full room, bass not centred), which a test checks against
+  a port of upstream's code. Like upstream, it is quieter than Off. SSAP3
+  does not copy upstream's driver setup: test-signing, a root certificate,
+  and refusing to install with Secure Boot on.
 
 ## License and credits
 

@@ -43,6 +43,32 @@
     exist yet (`NullReferenceException` in `ApplyStageFromControls`). The
     handlers now wait until the saved settings are loaded. The fix was
     reinstalled at 15:11 the same day; Settings opens with the new controls.
+- **Original preset: SoundStage's own Fixed mode.** The owner asked for
+  the upstream project's Fixed spatial audio "exactly with its same
+  setup". Upstream engine 2.4.0 (SoundStage 0.4.0, commit `114143c`) is
+  the parametric model SSAP3 keeps as the Classic renderer, with the
+  speakers fixed at ±38°, no distance or height change, the full room,
+  full intensity and no bass management. The new **Original** button
+  (Settings → Soundstage, next to Punch and Immersive) sets exactly that,
+  including the Classic renderer and centred bass off. The engine is
+  unchanged (2.8.0).
+  - A new engine smoke test runs a port of upstream's Fixed code
+    (`audio/SSAP3Spatializer/upstream_fixed_reference.h`, test-only,
+    attributed) next to SSAP3. Noise and tones at 48 and 44.1 kHz, in
+    480- and 128-sample blocks, must match to within 1e-4 per sample after
+    the 25 ms fade-in from Off. The test also checks that ±30° does not match.
+    CI run #53 measured a largest difference of 9.4e-7 (float rounding);
+    ±30° differs by 0.086.
+  - Upstream's setup for Fixed is Equalizer APO with the plug-in post-mix
+    on the AirPods, with Windows Sonic turned off. SSAP3 already does both.
+    Upstream's driver setup (test-signing, a root CA, refusing to install
+    with Secure Boot on) belongs to its head-tracking driver, not to the
+    Fixed sound. It is not copied, because SSAP3 never weakens Windows security.
+  - Upstream has no make-up gain either, so Original is quieter than Off,
+    as upstream is: 6.19 dB (K-weighted, run #53).
+  - Three new xUnit tests (267).
+  - Installed on the development PC on 2026-12-07 at 17:16 (clean update
+    log, same engine DLL). Not verified by listening yet.
 - **Setup can remove its registry key without write access to
   `HKLM\SOFTWARE`.** Two updates on the user's PC (2026-12-06 23:49 and
   2026-12-07 00:02) logged "Could not revert step 2 (RegistryValue):
