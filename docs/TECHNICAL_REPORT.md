@@ -410,8 +410,9 @@ settings out of sight.
   - all earlier measurements (cues, stage tone, classic renderer, level
     for broadband noise −5.83 dB) match run #23 to the precision reported
     there. Without centred bass the stage is unchanged.
-- **Not verified by listening.** Nobody has heard centred bass, the presets
-  or the test on AirPods Pro 3 yet. That needs the elevated reinstall.
+- **Not verified by listening.** Engine 2.8.0 was installed on the
+  development PC on 2026-12-07 (the run #48 DLL, digest-verified). Nobody
+  has listened to centred bass, the presets or the test on AirPods Pro 3 yet.
 
 ## 6. Security
 

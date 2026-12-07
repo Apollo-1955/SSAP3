@@ -32,7 +32,8 @@
     flatness, a one-sided 50 Hz tone reaching both ears equally, stage
     limits, no click on toggling, rejection of bad values, the level
     match, and bit-exact Off after a test.
-  - Not verified by listening yet (needs the elevated reinstall).
+  - Installed on the development PC on 2026-12-07 (the CI run #48 DLL,
+    digest-verified; the update log is clean). Not verified by listening yet.
 - **Setup can remove its registry key without write access to
   `HKLM\SOFTWARE`.** Two updates on the user's PC (2026-12-06 23:49 and
   2026-12-07 00:02) logged "Could not revert step 2 (RegistryValue):
