@@ -30,7 +30,7 @@ The full threat model (assets, trust boundaries TB1–TB8, STRIDE table) is in
 | S-09 | Medium | Arbitrary AACP relay | **Fixed** | Device SDDL is `SY/BA:GA, IU:GRGW`. Outbound allowlist: handshake; opcodes `0x09` (ids `0x06`/`0x0D`/`0x28` only), `0x0F`, `0x17`, `0x4D`. |
 | S-10 | Medium | Executable search in parent folders | **Fixed** | Installed path only, plus a SHA-256 pin check before every launch. |
 | S-11 | Medium | Unpinned third-party binaries | **Partly fixed** | SoundVolumeView pinned in code, build script and `THIRD_PARTY.md`. The official Equalizer APO 1.4.2 x64 installer is pinned by SHA-256 (`THIRD_PARTY.md`). CI-built engine DLLs are accepted only if the zip matches the digest GitHub recorded at upload (`tools/dev/Get-SpatialEngineArtifact.ps1`). The installed Equalizer APO runtime files are not pinned file by file. |
-| S-12 | Medium | Strangers' AirPods shown as yours | **Fixed** | `AdvertisementFilter`: paired model ID (from Windows' Device ID) plus RSSI floor. UI labels unverified advertisements as "nearby". Unit-tested. |
+| S-12 | Medium | Strangers' AirPods shown as yours | **Partly fixed** | `AdvertisementFilter`: paired model ID (from Windows' Device ID) plus RSSI floor. UI labels unverified advertisements as "nearby". A 2026-12-06 capture showed 3 nearby AirPods Pro 3 passing that filter, so the display flipped between them. `AdvertisementSenderLock` now keeps the strongest sender, and a replay of the capture showed no flips. Unit-tested. Not cryptographic: without the identity resolving key, SSAP3 cannot prove which pair is the user's. |
 | S-13 | Medium | Unredacted diagnostics | **Fixed** | `DiagnosticRedactor` applied to reports and the app log (addresses, device names, profile paths). Opt-in `--include-identifiers`. Unit-tested. |
 | S-14 | Medium | Unconfirmed mode changes reported as success | **Fixed** | `ListeningModeController` reports Confirmed / Rejected / Unconfirmed. Unit-tested. |
 | S-15 | Low | Name-based process killing | **Fixed** | Stops only processes whose image is under `%ProgramFiles%\SSAP3`. |
@@ -73,7 +73,7 @@ stays blocked.
 | --- | --- | --- |
 | AACP packets from the AirPods (≤ 2582 B) | Kernel queues them without interpreting them; user mode parses them, including protobuf on the sensor channel | Strict total parsers, randomized tests, bounded queue of 16 (oldest dropped) |
 | Commands user mode asks the driver to send (≤ 512 B) | Any interactive user on this PC | Opcode allowlist; `0x17` limited to sensor start/stop with a bounded interval (S-29) |
-| BLE advertisements from any nearby device | User-mode parser | 255-byte cap, total parser, model and RSSI filter |
+| BLE advertisements from any nearby device | User-mode parser | 255-byte cap, total parser, model and RSSI filter, single-sender lock |
 | Driver IOCTL interface | Interactive users only | 5 IOCTLs with I/O-manager access checks (protocol v4: read for status/read, write for open/close/send); size and ownership checks; session and parked-session caps; exact outbound packet allowlist; timeouts |
 | Shared state file | Interactive users write; `audiodg` reads | Protected ACL (no create or delete); DSP validation; seqlock |
 | HRIR data | None at run time: compiled into the engine DLL as constant data | Generated offline from a hash-pinned archive; layout and bounds checked at compile time (S-33) |

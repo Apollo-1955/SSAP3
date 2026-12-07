@@ -2,6 +2,16 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Steady Bluetooth LE battery display** (S-12 follow-up). Other people's
+  AirPods Pro 3 nearby could pass the model and RSSI filter, and the window
+  showed whichever advertisement arrived last. A 30 s capture on the user's
+  PC heard 3 such senders, and the display changed 11 times.
+  `AdvertisementSenderLock` keeps one sender: the strongest after a 3 s
+  listen. It moves only when that sender is silent for 12 s (AirPods rotate
+  their address), or when another sender stays at least 8 dB stronger for
+  10 s. An identity-resolved sender always wins. A tooltip on the battery
+  source says how many other nearby pairs are ignored. Replaying the capture
+  gives 0 changes. 7 new tests.
 - **Temporary development driver signing** (`tools/dev/Ssap3DevSigning.ps1`,
   `tools/dev/README.md`). For a dedicated development PC only, so that the
   driver and real head tracking can be tested before Microsoft signs it.

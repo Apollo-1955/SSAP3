@@ -223,6 +223,17 @@ in-ear state, and a BLE spoofer can inject arbitrary values. Fix: filter by
 the paired device's model and by RSSI, and label unresolved advertisements
 as "nearby" rather than "yours".
 
+Follow-up (2026-12-06): the model and RSSI filter was not enough. A 30 s
+capture on the user's PC heard 11 AirPods Pro 3 in range, and 3 of them
+passed the filter. Because the window showed the latest accepted
+advertisement, the battery display changed 11 times in 30 s. Fix:
+`AdvertisementSenderLock` keeps one sender, the strongest after a 3 s
+listen. It moves only when that sender is silent for 12 s (address
+rotation), or when another sender stays at least 8 dB stronger for 10 s. Replaying the
+capture gives 0 changes. This is still a heuristic: without the identity
+resolving key, SSAP3 cannot prove which pair is the user's, and a strong
+spoofer can still win the lock.
+
 ### S-13 — Medium — Diagnostic bundles are not redacted
 
 `SoundStageDiagnosticCollector.cs:53-92, 308-315` stores full Bluetooth

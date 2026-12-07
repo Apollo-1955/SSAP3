@@ -36,8 +36,10 @@ What follows from this:
 3. The advertisement model ID for Pro 3 is **inferred** to be `0x2720` in
    the parser's byte order. Existing table entries map Bluetooth product IDs
    byte-swapped: AirPods Pro 2 (USB-C) is PID `0x2024` → `0x2420`, and
-   AirPods 4 (ANC) is PID `0x201B` → `0x1B20`. This has not yet been seen
-   in a captured advertisement.
+   AirPods 4 (ANC) is PID `0x201B` → `0x1B20`. A capture on 2026-12-06
+   (below) saw `0x2720` from 11 nearby senders, including the strongest
+   one, which is very likely the user's own pair. That backs the inference,
+   but SSAP3 still cannot prove that any of those senders is the user's.
 
 ### Later checks the same day
 
@@ -61,13 +63,34 @@ To capture the AirPods Pro 3 advertisement, turn Bluetooth on, open the case
 near the PC, and run `SSAP3-TransportProbe --ble 30`. The output redacts
 addresses.
 
+### BLE capture, 2026-12-06
+
+The user reported a battery percentage that kept changing, so a 30 s
+read-only capture of Apple proximity-pairing advertisements was taken with
+a scratch tool. It stored only salted, one-way hashes of the addresses, and
+no capture data is in the repository.
+
+- 37 senders were in range. 11 advertised model `0x2720`.
+- The strongest `0x2720` sender (−42 to −58 dBm) reported L 80 / R 80 in
+  every packet. Its status byte had both in-ear bits set, and the case
+  nibble was `0xF` (unknown).
+- Two other `0x2720` senders also passed the model and RSSI (≥ −70 dBm)
+  filter. They reported L 70 / R 80 and L 60 / R 60.
+- With the latest-wins display, those three senders changed the shown
+  values 11 times in 30 s. Replaying the same capture through
+  `AdvertisementSenderLock` gave 0 changes, locked onto the strongest
+  sender.
+- The values are unencrypted nibbles (10 % steps), because SSAP3 has no
+  encryption key. They were not compared with the levels the AirPods
+  themselves report.
+
 ## Feature matrix for AirPods Pro 3
 
 | Feature | Mechanism | Needs SSAP3 driver | Protocol source | Pro 3 status |
 | --- | --- | --- | --- | --- |
 | Pairing and A2DP stereo | Windows inbox | No | — | **Observed** (paired, endpoint present) |
 | AAP PDO exposure | Windows BTHENUM | — | — | **Observed** |
-| Battery, in-ear, lid (BLE advertisement) | WinRT `BluetoothLEAdvertisementWatcher` | No | LibrePods (Windows port parser) | Unverified on Pro 3; model ID inferred |
+| Battery, in-ear, lid (BLE advertisement) | WinRT `BluetoothLEAdvertisementWatcher` | No | LibrePods (Windows port parser) | **Observed:** `0x2720` advertisements seen in a 2026-12-06 capture. Values are in 10 % steps, the sender is not cryptographically identified, and the levels were not checked against the AirPods' own report |
 | AACP control channel (PSM `0x1001`) | KMDF profile driver | **Yes** | LibrePods `docs/AAP Definitions.md` | Blocked: no production-signed driver |
 | Battery notifications (`0x04`) | AACP | Yes | LibrePods docs (Pro 2 USB-C) | Unverified |
 | Listening mode Off/ANC/Transparency/Adaptive (`0x0D` = 1/2/3/4) | AACP | Yes | LibrePods docs and `linux/airpods_packets.h` | Unverified |

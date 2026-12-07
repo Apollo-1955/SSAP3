@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private readonly WindowsBleAirPodsScanner _scanner = new();
     private readonly WindowsSpatialAudioController _windowsSpatial = new();
     private readonly AdvertisementFilter _advertisementFilter = new();
+    private readonly AdvertisementSenderLock _advertisementLock = new();
     private readonly AirPodsService _service;
     private readonly WinForms.NotifyIcon _trayIcon;
 
@@ -254,6 +255,8 @@ public partial class MainWindow : Window
                 _advertisementFilter.PairedModelId = WindowsBluetoothIdentity.TryGetAppleProductId(snapshot.Address, out var productId)
                     ? AirPodsAdvertisementParser.ModelIdFromProductId(productId)
                     : null;
+                _advertisementLock.Reset();
+                _advertisement = null;
             }
         }
         finally
@@ -271,6 +274,7 @@ public partial class MainWindow : Window
             SetBattery(RightBatteryText, aacp.RightLevel, aacp.IsRightCharging);
             UpdateCaseBattery(aacp.CaseLevel, aacp.IsCaseCharging);
             BatterySourceText.Text = $"Reported by the AirPods · {at.ToLocalTime():t}";
+            BatterySourceText.ToolTip = null;
             return;
         }
 
@@ -279,9 +283,15 @@ public partial class MainWindow : Window
             SetBattery(LeftBatteryText, advert.LeftBattery, advert.IsLeftCharging);
             SetBattery(RightBatteryText, advert.RightBattery, advert.IsRightCharging);
             UpdateCaseBattery(advert.CaseBattery, advert.IsCaseCharging);
+            var ignored = _advertisementLock.IgnoredSenderCount;
             BatterySourceText.Text = advert.IsIdentityResolved
                 ? $"Bluetooth LE (verified) · {_advertisementAt.ToLocalTime():t}"
                 : $"Nearby {advert.Model} (Bluetooth LE, not cryptographically verified) · {_advertisementAt.ToLocalTime():t}";
+            BatterySourceText.ToolTip = advert.IsIdentityResolved
+                ? null
+                : ignored == 0
+                    ? "Showing the strongest nearby AirPods of this model. SSAP3 cannot prove they are yours."
+                    : $"Showing the strongest nearby AirPods of this model; {ignored} other nearby {(ignored == 1 ? "pair is" : "pairs are")} ignored. SSAP3 cannot prove which pair is yours.";
             return;
         }
 
@@ -289,6 +299,7 @@ public partial class MainWindow : Window
         SetBattery(RightBatteryText, null, false);
         UpdateCaseBattery(null, false);
         BatterySourceText.Text = "Battery unavailable: open the case near this PC.";
+        BatterySourceText.ToolTip = null;
     }
 
     private void RenderSpatial(ServiceSnapshot snapshot, bool controlsReady)
@@ -582,7 +593,8 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
-            if (_advertisementFilter.Evaluate(e.Status, e.Rssi) != AdvertisementVerdict.Accepted)
+            if (_advertisementFilter.Evaluate(e.Status, e.Rssi) != AdvertisementVerdict.Accepted ||
+                !_advertisementLock.Offer(e.Status, e.Rssi, DateTimeOffset.UtcNow))
             {
                 return;
             }
