@@ -100,13 +100,31 @@ After the user reinstalled the app with the lock, its panel still changed
   AirPods Pro 3 L 70 / R 70). Replaying the first capture: 58 changes
   before, 0 after.
 
+**First comparison with an Apple device (User report, 2026-12-06 ~23:46).**
+
+| Reading | User's iPad | SSAP3 (`50e721c`) |
+| --- | --- | --- |
+| Each bud | 70 % | L 70 % / R 70 % |
+| Case | 91 % | 90 % |
+
+- This matches within the 10 % resolution of the unencrypted advertisement.
+  The exact 1 % values sit in the advertisement's encrypted block, and
+  SSAP3 has no key for it (the key comes over AAP, so it needs the signed
+  driver).
+- After the 23:49 reinstall, the installed app showed "Connected (audio
+  only)" and a steady L 60 / R 60. The strongest `0x2720` sender
+  (−46 to −61 dBm, both buds in ear) reported 60/60, and a weaker one
+  reported 90/90.
+- Whether the nibble is the level rounded down (so 69 % shows as 60 %) is
+  **not yet confirmed**. Only 91 → 9 has been compared so far.
+
 ## Feature matrix for AirPods Pro 3
 
 | Feature | Mechanism | Needs SSAP3 driver | Protocol source | Pro 3 status |
 | --- | --- | --- | --- | --- |
 | Pairing and A2DP stereo | Windows inbox | No | — | **Observed** (paired, endpoint present) |
 | AAP PDO exposure | Windows BTHENUM | — | — | **Observed** |
-| Battery, in-ear, lid (BLE advertisement) | WinRT `BluetoothLEAdvertisementWatcher` | No | LibrePods (Windows port parser) | **Observed:** `0x2720` advertisements seen in a 2026-12-06 capture. Values are in 10 % steps, the sender is not cryptographically identified, and the levels were not checked against the AirPods' own report |
+| Battery, in-ear, lid (BLE advertisement) | WinRT `BluetoothLEAdvertisementWatcher` | No | LibrePods (Windows port parser) | **Observed, and matches an iPad within 10 %** (User report, 2026-12-06: buds 70 % vs 70 %, case 91 % vs 90 %). Values are in 10 % steps, and the sender is not cryptographically identified |
 | AACP control channel (PSM `0x1001`) | KMDF profile driver | **Yes** | LibrePods `docs/AAP Definitions.md` | Blocked: no production-signed driver |
 | Battery notifications (`0x04`) | AACP | Yes | LibrePods docs (Pro 2 USB-C) | Unverified |
 | Listening mode Off/ANC/Transparency/Adaptive (`0x0D` = 1/2/3/4) | AACP | Yes | LibrePods docs and `linux/airpods_packets.h` | Unverified |
