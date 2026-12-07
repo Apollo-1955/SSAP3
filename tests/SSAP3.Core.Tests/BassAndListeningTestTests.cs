@@ -81,12 +81,13 @@ public class CentredBassStateTests
     public void Level_match_flag_round_trips_and_unknown_flags_are_rejected()
     {
         var record = new byte[SharedStateLayout.RecordSize];
-        SharedStateLayout.WritePayload(record, Fixed(SoundstageSettings.Default, levelMatched: true), 1);
+        var plain = SoundstageSettings.Default with { MatchLoudness = false, VoiceFocus = false };
+        SharedStateLayout.WritePayload(record, Fixed(plain, levelMatched: true), 1);
         Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(SharedStateLayout.FlagsOffset)));
         Assert.True(SharedStateLayout.TryRead(record, out var state, out _));
         Assert.True(state.LevelMatched);
 
-        foreach (var flags in new[] { 2u, 0x80000000u, 0xFFFFFFFFu })
+        foreach (var flags in new[] { 8u, 0x80000000u, 0xFFFFFFFFu })
         {
             BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(SharedStateLayout.FlagsOffset), flags);
             Assert.False(SharedStateLayout.TryRead(record, out _, out _));
@@ -100,6 +101,116 @@ public class CentredBassStateTests
         record.AsSpan(88).Fill(0xAB);
         SharedStateLayout.WritePayload(record, Fixed(SoundstageSettings.Default, levelMatched: true), 1);
         Assert.All(record.AsSpan(88, SharedStateLayout.RecordSize - 88).ToArray(), value => Assert.Equal(0, value));
+    }
+}
+
+public class LoudnessAndVoiceFocusTests
+{
+    private static SpatialEngineState Fixed(SoundstageSettings stage, bool levelMatched = false) =>
+        new(SpatialEngineMode.Fixed, TrackingState.None, Quaternion.Identity, stage, levelMatched);
+
+    private static uint FlagsOf(SpatialEngineState state)
+    {
+        var record = new byte[SharedStateLayout.RecordSize];
+        SharedStateLayout.WritePayload(record, state, 1);
+        return BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(SharedStateLayout.FlagsOffset));
+    }
+
+    [Fact]
+    public void Flag_bits_match_the_native_header()
+    {
+        // Mirrors kStateFlag* in audio/SSAP3Spatializer/ssap3_shared_state.h.
+        Assert.Equal(2u, SharedStateLayout.MatchLoudnessFlag);
+        Assert.Equal(4u, SharedStateLayout.VoiceFocusFlag);
+        Assert.Equal(7u, SharedStateLayout.KnownFlags);
+    }
+
+    [Fact]
+    public void Both_are_on_by_default_and_for_older_settings()
+    {
+        Assert.True(SoundstageSettings.Default.MatchLoudness);
+        Assert.True(SoundstageSettings.Default.VoiceFocus);
+
+        // A settings file written before 2.9.0 has neither property.
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<SoundstageSettings>("""{"SpeakerAzimuthDegrees":40,"KeepBassCentred":false}""")!;
+        Assert.True(loaded.MatchLoudness);
+        Assert.True(loaded.VoiceFocus);
+        Assert.False(loaded.KeepBassCentred);
+    }
+
+    [Fact]
+    public void A_saved_choice_survives_saving_and_sanitising()
+    {
+        var stage = new SoundstageSettings { MatchLoudness = false, VoiceFocus = true };
+        var json = System.Text.Json.JsonSerializer.Serialize(stage);
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<SoundstageSettings>(json)!.Sanitized();
+        Assert.False(loaded.MatchLoudness);
+        Assert.True(loaded.VoiceFocus);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, 0u)]
+    [InlineData(true, false, false, 2u)]
+    [InlineData(false, true, false, 4u)]
+    [InlineData(true, true, false, 6u)]
+    [InlineData(true, true, true, 7u)]
+    [InlineData(false, false, true, 1u)]
+    public void Flags_round_trip_at_offset_84(bool matchLoudness, bool voiceFocus, bool levelMatched, uint wire)
+    {
+        var stage = new SoundstageSettings { MatchLoudness = matchLoudness, VoiceFocus = voiceFocus };
+        var state = Fixed(stage, levelMatched);
+        Assert.Equal(wire, FlagsOf(state));
+
+        var record = new byte[SharedStateLayout.RecordSize];
+        SharedStateLayout.WritePayload(record, state, 1);
+        Assert.True(SharedStateLayout.TryRead(record, out var read, out _));
+        Assert.Equal(matchLoudness, read.Stage.MatchLoudness);
+        Assert.Equal(voiceFocus, read.Stage.VoiceFocus);
+        Assert.Equal(levelMatched, read.LevelMatched);
+    }
+
+    [Fact]
+    public void The_voice_focus_flag_is_sent_with_either_renderer()
+    {
+        // The engine ignores it for Classic; the app does not drop it, so
+        // switching back to Measured keeps the listener's choice.
+        var classic = new SoundstageSettings { Renderer = SpatialRenderer.Classic, VoiceFocus = true, MatchLoudness = false };
+        Assert.Equal(SharedStateLayout.VoiceFocusFlag, FlagsOf(Fixed(classic)));
+    }
+
+    [Fact]
+    public void Presets_keep_the_listeners_loudness_and_focus_choices()
+    {
+        var current = new SoundstageSettings { MatchLoudness = false, VoiceFocus = true };
+        foreach (var preset in new[] { SoundstagePresets.Punch(current), SoundstagePresets.Immersive(current) })
+        {
+            Assert.False(preset.MatchLoudness);
+            Assert.True(preset.VoiceFocus);
+        }
+    }
+
+    [Fact]
+    public void Original_turns_both_off_and_restore_defaults_turns_both_on()
+    {
+        var original = SoundstagePresets.Original(SoundstageSettings.Default);
+        Assert.False(original.MatchLoudness);
+        Assert.False(original.VoiceFocus);
+        Assert.Equal(0u, FlagsOf(Fixed(original)));
+
+        Assert.Equal(SharedStateLayout.MatchLoudnessFlag | SharedStateLayout.VoiceFocusFlag, FlagsOf(Fixed(SoundstageSettings.Default)));
+    }
+
+    [Fact]
+    public void A_listening_test_keeps_the_listeners_choices_and_level_matches()
+    {
+        // During the test the engine ignores make-up gain (level match wins),
+        // so the record may carry it without changing what is compared.
+        var stage = new SoundstageSettings { MatchLoudness = true, VoiceFocus = false };
+        var state = ListeningVariant.MeasuredCentredBass.ToEngineState(stage);
+        Assert.True(state.LevelMatched);
+        Assert.True(state.Stage.MatchLoudness);
+        Assert.False(state.Stage.VoiceFocus);
+        Assert.Equal(SharedStateLayout.LevelMatchFlag | SharedStateLayout.MatchLoudnessFlag, FlagsOf(state));
     }
 }
 

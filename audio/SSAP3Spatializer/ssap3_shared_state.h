@@ -61,9 +61,16 @@ enum class Renderer : std::int32_t
 };
 
 // Bits of SharedStateV2::flags (engine 2.8.0; was reserved2[0], always 0
-// before). A record with any other bit set is rejected.
+// before). A record with any other bit set is rejected, so an older engine
+// rejects a newer app's record instead of misreading it.
 constexpr std::uint32_t kStateFlagLevelMatch = 1u; // blind listening test: loudness-match Off and every renderer
-constexpr std::uint32_t kKnownStateFlags = kStateFlagLevelMatch;
+// Engine 2.9.0: raise (or lower) the spatial output to the input's K-weighted
+// loudness, with a stereo-linked peak limiter. Ignored while kStateFlagLevelMatch is set.
+constexpr std::uint32_t kStateFlagMatchLoudness = 2u;
+// Engine 2.9.0, measured renderer only: play the centre of the mix above
+// about 700 Hz (vocals) from a virtual speaker straight ahead.
+constexpr std::uint32_t kStateFlagVoiceFocus = 4u;
+constexpr std::uint32_t kKnownStateFlags = kStateFlagLevelMatch | kStateFlagMatchLoudness | kStateFlagVoiceFocus;
 
 struct SharedStateV2
 {

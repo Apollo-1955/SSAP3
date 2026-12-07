@@ -96,6 +96,10 @@
                             <CheckBox x:Name="BassCentredCheck" Content="Keep bass centred: both ears get the same dry bass below the crossover" Click="Renderer_OnChanged" />
                             <TextBlock x:Name="CrossoverLabel" Text="Bass crossover" FontSize="12" Margin="0,4,0,0" />
                             <Slider x:Name="CrossoverSlider" Minimum="60" Maximum="160" IsSnapToTickEnabled="True" TickFrequency="5" ValueChanged="StageSlider_OnValueChanged" />
+                            <CheckBox x:Name="MatchLoudnessCheck" Margin="0,2,0,4" Click="Renderer_OnChanged"
+                                      Content="Match Off's loudness: bring the stage up to the level of the unprocessed sound, with a peak limiter" />
+                            <CheckBox x:Name="VoiceFocusCheck" Margin="0,0,0,8" Click="Renderer_OnChanged"
+                                      Content="Voice focus (Measured): play the centre of the mix from a virtual speaker straight ahead" />
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Punch" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="PunchPreset_OnClick"
                                         ToolTip="Close and dry: ±30° at 1 m, little room, bass centred below 120 Hz. Keeps your renderer." />
@@ -111,6 +115,10 @@
                                Text="Measured uses head-related responses from a generic dummy head (MIT KEMAR), interpolated for every head direction and equalised so the stage sounds tonally neutral. Classic is the earlier model. Both add a compact treated room, and switching between them is seamless, so compare them while listening. Neither is personalised: they do not give Apple's Personalized Spatial Audio or use an ear scan." />
                     <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
                                Text="Keep bass centred: bass carries almost no direction cue, so below the crossover both ears get the same signal, the direct path without the room. The kick and 808 stay centred and tight; everything above the crossover is placed as before. It adds no bass. Turn it off to hear the full stereo bass." />
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
+                               Text="Match Off's loudness: the stage spreads the sound over virtual speakers and a room, so on its own it plays about 6 dB quieter than Off, and quieter sounds thinner and less punchy. This measures the loudness of the music as it comes in and of the stage, over the last few seconds, and raises the stage to match. A limiter keeps peaks below -1 dBFS so the extra level cannot clip. It is ignored while a listening test is level-matching." />
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
+                               Text="Voice focus: a vocal mixed to the centre normally reaches you from both virtual speakers at once, which blurs it slightly and dips the upper midrange. With voice focus the part of the sound that is the same in both channels, above about 700 Hz, comes from one virtual speaker straight ahead instead, as a centre speaker does in a cinema. Bass and anything panned to one side are not changed. It applies to the Measured renderer only." />
                     <TextBlock Style="{StaticResource Note}"
                                Text="Presets are starting points from common mixing practice, not measured optima. Punch keeps the room low because reflections arriving after a hit soften its attack. Immersive moves the speakers wider and further away with the full room, so it also sounds quieter. Compare them in the Listening test tab." />
                 </StackPanel>

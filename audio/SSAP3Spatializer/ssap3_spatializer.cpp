@@ -32,6 +32,22 @@
 // BS.1770 weighting, gated against silence) of Off and of every renderer with
 // and without centred bass, all in parallel, and attenuates whichever is
 // playing to the quietest. It only ever turns down, so it cannot clip.
+//
+// Match loudness (engine 2.9.0, flag bit 1): the spatial output is about
+// 6 dB quieter than the input at the default stage, and quieter sounds
+// thinner and less punchy. The engine measures the K-weighted loudness of
+// the input and of the rendered stage over about 3 s, and scales the
+// rendered stage by the ratio (-6 to +12 dB, gliding). A stereo-linked peak
+// limiter (-1 dBFS, instant attack, 80 ms release) then catches the peaks
+// that would otherwise clip. Off is still bit-exact.
+//
+// Voice focus (engine 2.9.0, flag bit 2, measured renderer): a centred
+// voice played through two virtual speakers reaches each ear twice, about
+// 0.23 ms apart, which notches the presence region (about 2.2 kHz and up).
+// Above 700 Hz the engine estimates how much of the mix is common to both
+// channels (their correlation over 30 ms) and plays that part from a third
+// virtual speaker straight ahead, level-matched to the pair; the rest stays
+// on the pair. Hard-panned or uncorrelated sound is left where it is.
 
 // Also passed on the command line; repeated so every build of this file is safe
 // from the windows.h min/max macros.
@@ -108,6 +124,21 @@ constexpr double kLevelMatchGate = 1.0e-8; // K-weighted mean square, about -80 
 constexpr float kLevelGainTau = 0.03f;
 constexpr int kLevelVariants = 5; // Off, measured, measured + centred bass, classic, classic + centred bass
 constexpr int kRendererCount = 2;
+// Match loudness: averaging window, gain range and glide; the limiter.
+constexpr double kMakeupSeconds = 3.0;
+constexpr double kMakeupMinGain = 0.5; // -6 dB
+constexpr double kMakeupMaxGain = 4.0; // +12 dB
+constexpr double kMakeupGainTau = 0.15;
+constexpr float kLimiterCeiling = 0.891f; // -1 dBFS
+constexpr float kLimiterReleaseSeconds = 0.08f;
+// Voice focus: band, similarity averaging, and the centre level range.
+constexpr double kVoiceFocusCrossover = 700.0;
+constexpr double kVoiceFocusSeconds = 0.03;
+constexpr float kMinCentreGain = 0.25f;
+constexpr float kMaxCentreGain = 4.0f;
+// Filter sets per bank: the left and right virtual speakers and the centre one.
+constexpr int kFilterSpeakers = 3;
+constexpr int kCentreSpeaker = 2;
 
 // Compile-time checks of the generated table: the lookup below relies on
 // these properties, so a malformed table fails the build instead of reading
@@ -185,7 +216,7 @@ struct EarFilter
 };
 
 using SpeakerFilters = std::array<EarFilter, 2>; // [ear]: 0 = left, 1 = right
-using FilterBank = std::array<SpeakerFilters, 2>; // [speaker]: 0 = left input, 1 = right input
+using FilterBank = std::array<SpeakerFilters, kFilterSpeakers>; // [speaker]: 0 = left input, 1 = right input, 2 = centre (voice focus)
 
 // Head-relative direction in degrees: azimuth positive to the listener's
 // right, elevation positive up.
@@ -194,6 +225,8 @@ struct Direction
     float azimuth = 0.0f;
     float elevation = 0.0f;
 };
+
+using SpeakerDirections = std::array<Direction, kFilterSpeakers>; // same order as FilterBank
 
 struct DirectionWeights
 {
@@ -259,6 +292,8 @@ struct ValidatedState
     StageSettings stage{};
     float bassCrossover = 0.0f; // 0 = bass not centred
     bool levelMatch = false;
+    bool matchLoudness = false; // engine 2.9.0
+    bool voiceFocus = false;    // engine 2.9.0
 };
 
 using BiquadState = std::array<double, 2>; // transposed direct form II: z1, z2
@@ -586,6 +621,8 @@ bool Ssap3ValidateState(const ssap3::SharedStateV2& snapshot, ValidatedState& re
     result.renderer = static_cast<ssap3::Renderer>(snapshot.renderer);
     result.bassCrossover = snapshot.bassCrossoverHz;
     result.levelMatch = (snapshot.flags & ssap3::kStateFlagLevelMatch) != 0;
+    result.matchLoudness = (snapshot.flags & ssap3::kStateFlagMatchLoudness) != 0;
+    result.voiceFocus = (snapshot.flags & ssap3::kStateFlagVoiceFocus) != 0;
     result.stage.speakerAzimuth = snapshot.speakerAzimuthDegrees;
     result.stage.speakerDistance = snapshot.speakerDistanceMeters;
     result.stage.speakerElevation = snapshot.speakerElevationDegrees;
@@ -651,7 +688,7 @@ public:
         effect_.ioRatio = 1.0f;
         effect_.object = this;
         effect_.uniqueId = kSsap3UniqueId;
-        effect_.version = 0x00020800;
+        effect_.version = 0x00020900;
         effect_.processReplacing = ProcessReplacing;
         ResetDsp();
     }
@@ -723,7 +760,7 @@ private:
             CopyText(pointer, "SSAP3 contributors", 64);
             return 1;
         case effGetVendorVersion:
-            return 20800;
+            return 20900;
         case effCanDo:
             if (pointer == nullptr)
             {
@@ -799,8 +836,14 @@ private:
             {
                 const float inputLeft = inputs[0][frame];
                 const float inputRight = inputs[1][frame];
-                delayLeft_[writeIndex_] = Sanitize(inputLeft);
-                delayRight_[writeIndex_] = Sanitize(inputRight);
+                const float cleanLeft = Sanitize(inputLeft);
+                const float cleanRight = Sanitize(inputRight);
+                delayLeft_[writeIndex_] = cleanLeft;
+                delayRight_[writeIndex_] = cleanRight;
+                // Voice focus starts from nothing extracted after a bypass.
+                delaySideLeft_[writeIndex_] = cleanLeft;
+                delaySideRight_[writeIndex_] = cleanRight;
+                delayCentre_[writeIndex_] = 0.0f;
                 outputs[0][frame] = inputLeft;
                 outputs[1][frame] = inputRight;
                 writeIndex_ = (writeIndex_ + 1) & kDelayMask;
@@ -833,6 +876,27 @@ private:
             bassPrimed_ = true;
         }
 
+        // Voice focus fades in and out like centred bass. After a bypass it
+        // starts at its target: the mode fade-in covers that start.
+        const float targetFocus = state.voiceFocus ? 1.0f : 0.0f;
+        if (!focusPrimed_)
+        {
+            focusBlend_ = targetFocus;
+            focusPrimed_ = true;
+        }
+
+        // Match loudness is off during a level-matched listening test, which
+        // compares the variants at equal loudness by itself.
+        const bool makeup = state.matchLoudness && !state.levelMatch;
+        if (!makeup && makeupSeconds_ > 0.0)
+        {
+            ResetMakeupMeasurement();
+        }
+        const double makeupTarget = makeup ? makeupTarget_ : 1.0;
+        const double makeupAlpha = 1.0 - std::exp(-1.0 / (kMakeupGainTau * static_cast<double>(sampleRate_)));
+        const float limiterRelease = 1.0f - std::exp(-1.0f / (kLimiterReleaseSeconds * sampleRate_));
+        std::array<double, 2> makeupBlock{}; // K-weighted energy: [0] input, [1] rendered stage
+
         // Level match: turn the playing variant down to the quietest one.
         double levelTarget = 1.0;
         if (state.levelMatch)
@@ -862,13 +926,16 @@ private:
         orientation_ = Slerp(orientation_, targetOrientation, 1.0f - std::exp(-blockSeconds / tau));
 
         const auto& stage = state.stage;
-        const std::array<Direction, 2> directions{
+        // The voice-focus speaker sits straight ahead at the stage's height.
+        const SpeakerDirections directions{
             HeadRelativeDirection(-stage.speakerAzimuth, stage.speakerElevation),
-            HeadRelativeDirection(stage.speakerAzimuth, stage.speakerElevation)};
+            HeadRelativeDirection(stage.speakerAzimuth, stage.speakerElevation),
+            HeadRelativeDirection(0.0f, stage.speakerElevation)};
         bool crossfade = false;
         if (!filtersPrimed_)
         {
             BuildFilters(directions, banks_[activeBank_]);
+            centreGain_[activeBank_] = CentreGain(banks_[activeBank_]);
             filterDirections_ = directions;
             filtersPrimed_ = true;
         }
@@ -878,6 +945,7 @@ private:
             // the old bank's output to the new one's.
             activeBank_ ^= 1;
             BuildFilters(directions, banks_[activeBank_]);
+            centreGain_[activeBank_] = CentreGain(banks_[activeBank_]);
             filterDirections_ = directions;
             crossfade = true;
         }
@@ -915,18 +983,38 @@ private:
         {
             const float inputLeft = inputs[0][frame];
             const float inputRight = inputs[1][frame];
-            delayLeft_[writeIndex_] = Sanitize(inputLeft);
-            delayRight_[writeIndex_] = Sanitize(inputRight);
+            const float cleanLeft = Sanitize(inputLeft);
+            const float cleanRight = Sanitize(inputRight);
+            delayLeft_[writeIndex_] = cleanLeft;
+            delayRight_[writeIndex_] = cleanRight;
             const float progress = static_cast<float>(frame + 1) * inverseFrames;
+
+            // Voice focus: split off the common part above the crossover. With
+            // the focus off the centre is exactly 0, so the speaker pair gets
+            // the input unchanged.
+            if (focusBlend_ < targetFocus)
+            {
+                focusBlend_ = std::min(targetFocus, focusBlend_ + mixStep);
+            }
+            else if (focusBlend_ > targetFocus)
+            {
+                focusBlend_ = std::max(targetFocus, focusBlend_ - mixStep);
+            }
+            const float centre = ExtractCentre(cleanLeft, cleanRight);
+            delayCentre_[writeIndex_] = centre;
+            delaySideLeft_[writeIndex_] = cleanLeft - centre;
+            delaySideRight_[writeIndex_] = cleanRight - centre;
 
             // Measured renderer: HRIR convolution, then the stage timbre correction.
             std::array<float, 2> measured{};
             for (int ear = 0; ear < 2; ++ear)
             {
-                float value = Convolve(delayLeft_, current[0][ear]) + Convolve(delayRight_, current[1][ear]);
+                float value = Convolve(delaySideLeft_, current[0][ear]) + Convolve(delaySideRight_, current[1][ear]) +
+                    Convolve(delayCentre_, current[kCentreSpeaker][ear]) * centreGain_[activeBank_];
                 if (crossfade)
                 {
-                    const float old = Convolve(delayLeft_, previous[0][ear]) + Convolve(delayRight_, previous[1][ear]);
+                    const float old = Convolve(delaySideLeft_, previous[0][ear]) + Convolve(delaySideRight_, previous[1][ear]) +
+                        Convolve(delayCentre_, previous[kCentreSpeaker][ear]) * centreGain_[activeBank_ ^ 1];
                     value = old + (value - old) * progress;
                 }
                 measured[ear] = static_cast<float>(ApplyStageEq(static_cast<double>(value), ear)) * kHrirTrim;
@@ -1032,16 +1120,78 @@ private:
                 }
             }
 
+            if (makeup)
+            {
+                // K-weighted energy of the input and of the rendered stage
+                // (before make-up), summed over both channels.
+                const std::array<std::array<float, 2>, 2> measuredSignals{{{dryLeft, dryRight}, {wetLeft, wetRight}}};
+                for (std::size_t signal = 0; signal < measuredSignals.size(); ++signal)
+                {
+                    for (std::size_t channel = 0; channel < 2; ++channel)
+                    {
+                        auto& z = makeupState_[signal][channel];
+                        const double weighted = RunBiquad(loudnessHighPass_, z[1],
+                            RunBiquad(loudnessShelf_, z[0], static_cast<double>(measuredSignals[signal][channel])));
+                        makeupBlock[signal] += weighted * weighted;
+                    }
+                }
+            }
+
             levelGain_ += levelAlpha * (levelTarget - levelGain_);
             if (std::abs(levelGain_ - levelTarget) < 1.0e-6)
             {
                 levelGain_ = levelTarget;
             }
+            makeupGain_ += makeupAlpha * (makeupTarget - makeupGain_);
+            if (std::abs(makeupGain_ - makeupTarget) < 1.0e-6)
+            {
+                makeupGain_ = makeupTarget;
+            }
 
+            // With match loudness off, the make-up gain is exactly 1 and the
+            // limiter is idle, so the output is the same as engine 2.8.0's.
             const float gain = static_cast<float>(levelGain_);
-            outputs[0][frame] = Limit((dryLeft + (wetLeft - dryLeft) * mix_) * gain);
-            outputs[1][frame] = Limit((dryRight + (wetRight - dryRight) * mix_) * gain);
+            const float makeupGain = static_cast<float>(makeupGain_);
+            float outLeft = (dryLeft + (wetLeft * makeupGain - dryLeft) * mix_) * gain;
+            float outRight = (dryRight + (wetRight * makeupGain - dryRight) * mix_) * gain;
+            if (makeup || limiterGain_ < 1.0f)
+            {
+                // Stereo-linked peak limiter: instant attack, exponential release.
+                const float peak = std::max(std::abs(outLeft), std::abs(outRight));
+                const float limit = peak > kLimiterCeiling ? kLimiterCeiling / peak : 1.0f;
+                limiterGain_ = limit < limiterGain_ ? limit : limiterGain_ + (limit - limiterGain_) * limiterRelease;
+                if (!(limiterGain_ < 0.999999f))
+                {
+                    limiterGain_ = 1.0f;
+                }
+                outLeft *= limiterGain_;
+                outRight *= limiterGain_;
+            }
+            outputs[0][frame] = Limit(outLeft);
+            outputs[1][frame] = Limit(outRight);
             writeIndex_ = (writeIndex_ + 1) & kDelayMask;
+        }
+
+        // Match loudness: the same running mean and exponential average as the
+        // level match, then the gain that brings the rendered stage to the
+        // input's loudness.
+        if (makeup)
+        {
+            const double frames = static_cast<double>(frameCount);
+            if (makeupBlock[0] / frames > kLevelMatchGate && makeupBlock[1] > 0.0)
+            {
+                const double seconds = static_cast<double>(blockSeconds);
+                makeupSeconds_ += seconds;
+                const double weight = seconds / std::max(seconds, std::min(kMakeupSeconds, makeupSeconds_));
+                for (std::size_t index = 0; index < makeupEnergy_.size(); ++index)
+                {
+                    makeupEnergy_[index] += weight * (makeupBlock[index] / frames - makeupEnergy_[index]);
+                }
+                if (makeupEnergy_[0] > 0.0 && makeupEnergy_[1] > 0.0)
+                {
+                    makeupTarget_ = std::clamp(std::sqrt(makeupEnergy_[0] / makeupEnergy_[1]), kMakeupMinGain, kMakeupMaxGain);
+                }
+            }
         }
 
         // Running mean, then an exponential average over kLevelMatchSeconds,
@@ -1090,6 +1240,15 @@ private:
         const double rate = static_cast<double>(sampleRate_);
         loudnessShelf_ = DesignBiquad(BiquadKind::HighShelf, 1681.974450955533, 0.7071752369554196, 3.999843853973347, rate);
         loudnessHighPass_ = DesignBiquad(BiquadKind::HighPass, 38.13547087602444, 0.5003270373238773, 0.0, rate);
+    }
+
+    // Voice focus band (second-order Butterworth high-pass) and the
+    // similarity averaging. Dispatcher thread only.
+    void ConfigureVoiceFocus()
+    {
+        const double rate = static_cast<double>(sampleRate_);
+        focusHighPass_ = DesignBiquad(BiquadKind::HighPass, kVoiceFocusCrossover, 0.7071067811865476, 0.0, rate);
+        focusAlpha_ = 1.0 - std::exp(-1.0 / (kVoiceFocusSeconds * rate));
     }
 
     void ResetLevelMatch()
@@ -1195,7 +1354,98 @@ private:
         return direction;
     }
 
-    bool DirectionsChanged(const std::array<Direction, 2>& directions) const
+    // Voice focus: the part of the input above kVoiceFocusCrossover that both
+    // channels share, scaled by focusBlend_. The similarity is
+    // 2<LR> / (<LL> + <RR>) over about 30 ms: 1 for a centred source, 0 for a
+    // hard-panned or uncorrelated one. It is squared, so partly correlated
+    // (wide) material is mostly left on the speaker pair.
+    float ExtractCentre(float left, float right)
+    {
+        const double highLeft = RunBiquad(focusHighPass_, focusState_[0], static_cast<double>(left));
+        const double highRight = RunBiquad(focusHighPass_, focusState_[1], static_cast<double>(right));
+        focusPowerLeft_ += focusAlpha_ * (highLeft * highLeft - focusPowerLeft_);
+        focusPowerRight_ += focusAlpha_ * (highRight * highRight - focusPowerRight_);
+        focusCross_ += focusAlpha_ * (highLeft * highRight - focusCross_);
+        if (!(focusBlend_ > 0.0f))
+        {
+            return 0.0f;
+        }
+
+        const double total = focusPowerLeft_ + focusPowerRight_;
+        double similarity = total > 1.0e-20 ? 2.0 * focusCross_ / total : 0.0;
+        if (!(similarity > 0.0))
+        {
+            similarity = 0.0;
+        }
+        else if (similarity > 1.0)
+        {
+            similarity = 1.0;
+        }
+        const double centre = similarity * similarity * static_cast<double>(focusBlend_) * 0.5 * (highLeft + highRight);
+        return std::isfinite(centre) ? static_cast<float>(centre) : 0.0f;
+    }
+
+    static double FilterEnergy(const EarFilter& filter)
+    {
+        double energy = 0.0;
+        const int length = std::clamp(filter.length, 0, kMaxDeviceTaps);
+        for (int tap = 0; tap < length; ++tap)
+        {
+            const double value = static_cast<double>(filter.reversed[static_cast<std::size_t>(tap)]);
+            energy += value * value;
+        }
+        return energy;
+    }
+
+    // Level of the centre speaker relative to the pair: equal broadband
+    // energy at the two ears together. Above the crossover the pair's two
+    // arrivals at each ear add in power on average (their interference
+    // alternates between peaks and notches), so a centred voice keeps its
+    // level when it moves to the centre speaker.
+    static float CentreGain(const FilterBank& bank)
+    {
+        double pair = 0.0;
+        double centre = 0.0;
+        for (int ear = 0; ear < 2; ++ear)
+        {
+            pair += FilterEnergy(bank[0][ear]) + FilterEnergy(bank[1][ear]);
+            centre += FilterEnergy(bank[kCentreSpeaker][ear]);
+        }
+        if (!(centre > 1.0e-20) || !std::isfinite(pair))
+        {
+            return 1.0f;
+        }
+        return std::clamp(static_cast<float>(std::sqrt(pair / centre)), kMinCentreGain, kMaxCentreGain);
+    }
+
+    void ResetMakeupMeasurement()
+    {
+        for (auto& signal : makeupState_)
+        {
+            for (auto& channel : signal)
+            {
+                for (auto& z : channel)
+                {
+                    z.fill(0.0);
+                }
+            }
+        }
+        makeupEnergy_.fill(0.0);
+        makeupSeconds_ = 0.0;
+    }
+
+    void ResetVoiceFocus()
+    {
+        for (auto& z : focusState_)
+        {
+            z.fill(0.0);
+        }
+        focusPowerLeft_ = 0.0;
+        focusPowerRight_ = 0.0;
+        focusCross_ = 0.0;
+    }
+
+    bool DirectionsChanged(const SpeakerDirections& directions) const
     {
         for (std::size_t speaker = 0; speaker < directions.size(); ++speaker)
         {
@@ -1209,7 +1459,7 @@ private:
         return false;
     }
 
-    void BuildFilters(const std::array<Direction, 2>& directions, FilterBank& bank) const
+    void BuildFilters(const SpeakerDirections& directions, FilterBank& bank) const
     {
         for (std::size_t speaker = 0; speaker < directions.size(); ++speaker)
         {
@@ -1544,7 +1794,18 @@ private:
             }
         }
         for (const double energy : levelEnergy_) finite = finite && std::isfinite(energy);
-        return finite && std::isfinite(levelGain_);
+        for (const auto& signal : makeupState_)
+        {
+            for (const auto& channel : signal)
+            {
+                for (const auto& z : channel) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+            }
+        }
+        for (const double energy : makeupEnergy_) finite = finite && std::isfinite(energy);
+        for (const auto& z : focusState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+        finite = finite && std::isfinite(focusPowerLeft_) && std::isfinite(focusPowerRight_) && std::isfinite(focusCross_);
+        return finite && std::isfinite(levelGain_) && std::isfinite(makeupGain_) && std::isfinite(makeupTarget_) &&
+            IsFinite(limiterGain_);
     }
 
     void ReadState(ValidatedState& result)
@@ -1686,6 +1947,16 @@ private:
         {
             levelGain_ = 1.0;
         }
+        // The make-up gain itself is kept (a good first guess when Fixed
+        // starts again); only its measurement starts over.
+        ResetMakeupMeasurement();
+        if (!std::isfinite(makeupGain_) || !std::isfinite(makeupTarget_))
+        {
+            makeupGain_ = 1.0;
+            makeupTarget_ = 1.0;
+        }
+        limiterGain_ = 1.0f;
+        ResetVoiceFocus();
     }
 
     void ResetRenderState()
@@ -1696,6 +1967,7 @@ private:
         parametersPrimed_ = false;
         rendererPrimed_ = false;
         bassPrimed_ = false;
+        focusPrimed_ = false;
     }
 
     void ResetDsp()
@@ -1703,9 +1975,15 @@ private:
         ConfigureResampler();
         ConfigureCrossover(crossover_);
         ConfigureLoudnessWeighting();
+        ConfigureVoiceFocus();
         levelGain_ = 1.0;
+        makeupGain_ = 1.0;
+        makeupTarget_ = 1.0;
         delayLeft_.fill(0.0f);
         delayRight_.fill(0.0f);
+        delaySideLeft_.fill(0.0f);
+        delaySideRight_.fill(0.0f);
+        delayCentre_.fill(0.0f);
         ResetRenderState();
         writeIndex_ = 0;
         mix_ = 0.0f;
@@ -1740,8 +2018,9 @@ private:
     int stageEqCount_ = 0;
     std::array<std::array<std::array<double, 2>, kMaxStageEq>, 2> eqState_{}; // [ear][biquad][z1, z2]
     std::array<FilterBank, 2> banks_{};
+    std::array<float, 2> centreGain_{1.0f, 1.0f}; // per bank: voice-focus speaker level
     int activeBank_ = 0;
-    std::array<Direction, 2> filterDirections_{};
+    SpeakerDirections filterDirections_{};
     std::array<float, kKernelTableSize> kernelTable_{};
     std::array<float, kMaxDeviceTaps> tapFade_{};
     float rateRatio_ = 1.0f;
@@ -1749,6 +2028,11 @@ private:
     int deviceTaps_ = 1;
     DelayLine delayLeft_{};
     DelayLine delayRight_{};
+    // Voice focus: what the speaker pair and the centre speaker play. With
+    // the focus off they are the input and silence.
+    DelayLine delaySideLeft_{};
+    DelayLine delaySideRight_{};
+    DelayLine delayCentre_{};
     std::array<DelayLine, kRoomLineCount> roomDelay_{};
     std::array<float, 2> earlyRoomLowPass_{};
     std::array<float, 2> earlyRoomBass_{};
@@ -1772,6 +2056,22 @@ private:
     double levelSeconds_ = 0.0;
     bool levelMatchActive_ = false;
     double levelGain_ = 1.0;
+    // Match loudness.
+    std::array<std::array<std::array<BiquadState, 2>, 2>, 2> makeupState_{}; // [input, stage][channel][stage]
+    std::array<double, 2> makeupEnergy_{};
+    double makeupSeconds_ = 0.0;
+    double makeupGain_ = 1.0;
+    double makeupTarget_ = 1.0;
+    float limiterGain_ = 1.0f;
+    // Voice focus.
+    Biquad focusHighPass_{};
+    std::array<BiquadState, 2> focusState_{}; // [channel]
+    double focusAlpha_ = 0.0;
+    double focusPowerLeft_ = 0.0;
+    double focusPowerRight_ = 0.0;
+    double focusCross_ = 0.0;
+    float focusBlend_ = 0.0f;
+    bool focusPrimed_ = false;
     float earlyLowPassAlpha_ = 0.0f;
     float earlyBassAlpha_ = 0.0f;
     float roomBassAlpha_ = 0.0f;
