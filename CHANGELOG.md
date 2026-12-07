@@ -34,6 +34,12 @@
     match, and bit-exact Off after a test.
   - Installed on the development PC on 2026-12-07 (the CI run #48 DLL,
     digest-verified; the update log is clean). Not verified by listening yet.
+  - **Fixed: Settings crashed SSAP3 in the first 2.8.0 build.** The bass
+    crossover slider (minimum 60 Hz) raised a value change while the window
+    was still being built. Its handler then used controls that did not
+    exist yet (`NullReferenceException` in `ApplyStageFromControls`). The
+    handlers now wait until the saved settings are loaded. The fix was
+    reinstalled at 15:11 the same day; Settings opens with the new controls.
 - **Setup can remove its registry key without write access to
   `HKLM\SOFTWARE`.** Two updates on the user's PC (2026-12-06 23:49 and
   2026-12-07 00:02) logged "Could not revert step 2 (RegistryValue):

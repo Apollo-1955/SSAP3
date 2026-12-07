@@ -413,6 +413,18 @@ settings out of sight.
 - **Not verified by listening.** Engine 2.8.0 was installed on the
   development PC on 2026-12-07 (the run #48 DLL, digest-verified). Nobody
   has listened to centred bass, the presets or the test on AirPods Pro 3 yet.
+- **The first 2.8.0 app crashed when Settings opened.** WPF builds the
+  window's controls in XAML order. The bass crossover slider has Minimum 60,
+  so setting it moves the slider's value from 0 up to 60 and raises
+  ValueChanged during `InitializeComponent`. The handler ran before
+  `LoadFromSettings`, reached controls declared later in the XAML that were
+  still null, and threw a `NullReferenceException`. Windows' Application
+  log recorded it, from `ApplyStageFromControls` up to
+  `MainWindow.OpenSettings`. `_loading` now starts as `true`, so the handlers
+  ignore everything until the saved settings are loaded. The fixed app was
+  reinstalled the same day (15:11). Settings now opens with the new
+  controls, checked through UI Automation on the installed build. No
+  automated test builds the WPF windows, so the CI runs did not catch this.
 
 ## 6. Security
 
