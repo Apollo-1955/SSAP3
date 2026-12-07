@@ -483,6 +483,162 @@ settings out of sight.
   controls, checked through UI Automation on the installed build. No
   automated test builds the WPF windows, so the CI runs did not catch this.
 
+### 5.9 Match loudness (engine 2.9.0)
+
+The owner asked for Fixed to have "much more punchy" bass, sub-bass,
+treble and voices. The largest measurable difference between Fixed and Off
+is level: the stage is about 6 dB quieter (run #48: −5.83 dB RMS for
+Measured at ±30°; run #53: −6.19 dB K-weighted for Original). At equal
+spectrum a quieter playback sounds thinner, because hearing's
+equal-loudness contours (ISO 226) flatten as level rises. Bass and treble
+lose the most.
+
+- **Flag bit 1 at offset 84** (`kStateFlagMatchLoudness`). Settings →
+  Soundstage → "Match Off's loudness", on by default. Settings saved
+  before 2.9.0 load with it on.
+- **Measurement:** the input (dry) and the rendered stage before make-up
+  (wet) go through the same K-weighting biquads as the level match (§5.8),
+  summed over both channels. Blocks whose input is below the 1e-8 gate do
+  not count. A running mean for the first 3 s, then an exponential average
+  over 3 s.
+- **Gain:** g = √(E_dry / E_wet), clamped to 0.5–4 (−6 to +12 dB),
+  gliding with τ = 0.15 s in double precision. Only the wet is scaled:
+  out = (dry + (wet · g − dry) · mix) · levelGain. The intensity blend
+  therefore mixes two signals of equal loudness.
+- **Peak limiter:** stereo-linked (one gain from max(|L|, |R|)), ceiling
+  0.891 (−1 dBFS), instant attack, 80 ms exponential release, no
+  look-ahead and so no added latency. It runs only while make-up is on or
+  its gain is still below 1. The existing final clamp still follows.
+- **Ignored during a level-matched listening test** (bit 0 set): the test
+  already turns every variant down to the quietest, and make-up would fight
+  it.
+- **Off stays bit-exact.** Off is bypassed as before. After Fixed with
+  make-up, the bypass returns once the 25 ms fade-out ends.
+- **Across a bypass** the gain is kept as the starting point for the next
+  Fixed session. Only its measurement restarts.
+- **Not a tone change:** it adds no EQ. The level rises to Off's, so the
+  stage's own tone (§5.3) is unchanged.
+- **CI run #56 (`c842afc`), K-weighted on 5 s of noise, measured from
+  3.5 s:**
+  - the stage ends **+0.025 dB** from the input with Measured and
+    **+0.014 dB** with Classic (it was −5.83 dB RMS without make-up; the
+    limit is 0.5 dB);
+  - on noise at 0.95 the peak is held at **0.891**;
+  - Off is bit-exact with both new flags set, and again from 2.5 s after
+    Fixed with make-up;
+  - a level-matched listening test gives identical output with or without
+    the flag.
+- **Not verified by listening.**
+
+### 5.10 Voice focus (engine 2.9.0, Measured renderer)
+
+A voice mixed to the centre is the same signal in both channels. Through a
+virtual ±30° pair each ear receives it twice: once from the near speaker
+and about a quarter of a millisecond later from the far one (Woodworth's
+spherical-head formula gives 0.26 ms). That sum is a comb filter, with its
+first notch near 2 kHz, in the presence region. A real room fills the notch
+with reflections; earphones do not. A centre speaker, as in a cinema,
+avoids it because each ear gets one arrival. These are textbook estimates;
+the smoke test measures the real ripple (below).
+
+- **Flag bit 2 at offset 84** (`kStateFlagVoiceFocus`). Settings →
+  Soundstage → "Voice focus (Measured)", on by default, greyed out with
+  Classic. The engine ignores it for Classic, so Original (Classic) is
+  unaffected either way.
+- **Extraction, per sample:**
+  1. second-order Butterworth high-pass at 700 Hz on L and R (for the
+     similarity only);
+  2. one-pole averages over 30 ms of LL, RR and LR of those;
+  3. similarity s = 2⟨LR⟩ / (⟨LL⟩ + ⟨RR⟩), clamped to 0–1: 1 for an
+     identical signal, 0 for one-sided, uncorrelated or out-of-phase sound;
+  4. the upper mid u = m − LP₄(m), where m = ½(L + R) and LP₄ is a
+     fourth-order Linkwitz-Riley low-pass at 700 Hz;
+  5. centre c = s² · blend · u. Squaring keeps partly correlated, wide
+     material mostly on the pair;
+  6. sides = input − c per channel, so sides + centre = input exactly.
+- **Why m − LP₄(m) and not a high-pass of m:** whatever the centre does
+  not take stays on the pair, which is the complement of the centre
+  filter. For a second-order high-pass that complement falls only 6 dB per
+  octave, so about half of a voice at 2 kHz stayed on the pair and
+  interfered with the centre speaker. With m − LP₄(m) the pair keeps the
+  low-pass itself: −12 dB at 1.4 kHz, −18 dB at 2 kHz.
+- **Centre correction (`kCentreEq`):** the 0° response has a different
+  tone from the ±30° pair, and the stage correction (§5.3) was fitted to
+  the pair. `tools/hrtf/HrirTableBuilder` now fits three peaking filters
+  (0.50 dB RMS residual) that give the centre speaker the pair's 1/3-octave
+  power response from 500 Hz to 16 kHz, after the same broadband level
+  match as CentreGain. They run on the centre speaker's feed only, before
+  its HRIR; the stage correction then flattens everything alike. The rows
+  were computed with the tool's code from the header's own taps and
+  `kScale`, which are exactly the tool's inputs. A regeneration from the
+  KEMAR archive was not run, because the archive is not on the development
+  PC.
+- **Rendering:** the sides go through the pair's HRIRs as before. The
+  centre goes through an HRIR at 0° azimuth, at the stage's height. It is
+  placed like the pair (world-anchored, converted to head-relative with
+  the current orientation), so with real tracking it would stay at the
+  screen. It is scaled
+  by **CentreGain** = √(pair filter energy / centre filter energy) over
+  both ears, clamped to 0.25–4. Above 700 Hz the pair's two arrivals add in
+  power on average, so this keeps a centred voice at the same level. It is
+  recomputed with every filter rebuild, and crossfades with the filters.
+- **Fades** over 25 ms when switched, like centred bass.
+- **With it off** the centre is exactly 0 and the sides are the input,
+  so the output is 2.8.0's. Below 700 Hz nothing moves; centred bass (§5.6)
+  handles the low end.
+- **Cost:** one more convolution per ear (three per ear, six during a
+  filter crossfade), seven biquads and three averages per sample.
+- **First build failed in CI** (run for `edcd548`): with the
+  second-order split and no centre correction, a centred impulse's
+  1–8 kHz ripple got larger, not smaller. An offline model of the left ear
+  built from the header's HRIRs, stage correction and onsets reproduced it
+  (12.5 dB with focus vs 8.8 dB without, at 48 kHz, room off). It then
+  compared alternatives. A fourth-order high-pass alone was worse
+  (15.7 dB), and m − LP₄(m) alone was about neutral (8.7 dB). m − LP₄(m)
+  with the centre correction gave 5.2 dB, with the tone at −3.7/+3.3 dB
+  and the K-weighted loudness +0.3 dB. That is what `c842afc` builds.
+  These are model numbers; the smoke test measures the engine itself.
+- **CI run #56 (`c842afc`), the engine itself, at 48 kHz:**
+  - a centred impulse, room off, left ear: 1–8 kHz ripple **8.77 dB
+    without voice focus, 5.21 dB with it**;
+  - 1/3-octave balance with it **−3.67 to +3.35 dB** (limit −8/+6);
+  - the source stays centred (ILD < 0.5 dB, ITD < 0.03 ms);
+  - centred noise, room on: loudness changes by **+0.27 dB**;
+  - uncorrelated noise changes by **0.05 %** (normalised difference), and
+    a left-only source is bit-identical with or without voice focus;
+  - no click when it is switched;
+  - real-time factor **0.018** with everything on and the head turning.
+
+  The offline model had predicted 8.81 / 5.22 dB and −3.7/+3.3 dB.
+  Earlier measurements (cues, stage tone, centred bass, level match,
+  Original within 9.4e-7 of upstream) are unchanged from runs #48 and #53.
+- **Not verified by listening.**
+- **Limits:** the estimate is broadband above 700 Hz, not per frequency
+  band. Two different correlated instruments in one 30 ms window move
+  partly to the centre; squaring the similarity keeps that small. It does
+  not personalise the HRTF and is not Apple's method, which is unpublished.
+
+### 5.11 What 2.9.0 cannot do
+
+The owner also asked for the result to be "1:1 like the apple spitual
+audio" and to "use the sennsors in the airpods and the the high quality
+drrivers". None of these can be delivered on this PC, and SSAP3 does not
+pretend otherwise:
+
+- **1:1 Apple:** Apple's renderer is proprietary. Its Personalized Spatial
+  Audio uses an HRTF fitted from an ear scan, and its head tracking runs on
+  the AirPods' own processor. SSAP3 uses a generic dummy head (MIT KEMAR)
+  and cannot reproduce either.
+- **The AirPods' motion sensors:** reading them needs SSAP3's kernel
+  driver (§2, §3). With Secure Boot on, Windows loads it only with a
+  Microsoft signature. SSAP3 never enables test mode or weakens Secure
+  Boot to get around that, so Tracked mode still has no real sensor data.
+- **"High quality drivers"** (the AirPods' speakers and the Bluetooth
+  link): Windows picks the Bluetooth codec, and the AirPods endpoint on
+  this PC runs at 48 kHz, 16-bit, 2 channels. SSAP3 processes in 32-bit
+  float in Equalizer APO, post-mix, and has no control over the codec or
+  the earbuds' drivers.
+
 ## 6. Security
 
 The details are in `SECURITY_REPORT.md`. Points specific to this work:

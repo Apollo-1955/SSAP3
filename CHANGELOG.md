@@ -2,6 +2,53 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Engine 2.9.0: Match loudness and Voice focus.** The owner asked for
+  Fixed to have "much more punchy" bass, sub-bass, treble and voices.
+  Details are in `docs/TECHNICAL_REPORT.md` §5.9–5.11.
+  - **Match Off's loudness** (Settings → Soundstage, on by default). The
+    stage played about 6 dB below Off, and quieter sounds thinner. The
+    engine now measures the K-weighted loudness of the input and of the
+    stage over about 3 s and raises the stage to match (−6 to +12 dB,
+    gliding). A stereo-linked peak limiter at −1 dBFS stops the extra
+    level from clipping. It is ignored during a level-matched listening
+    test. It adds no EQ.
+  - **Voice focus** (Measured renderer, on by default). A centred voice
+    played through the two virtual speakers reaches each ear twice, which
+    dips the presence region near 2 kHz. Above a fourth-order 700 Hz split,
+    the part of the mix common to both channels now plays from a virtual
+    speaker straight ahead. That speaker is level-matched to the pair and
+    has its own fitted correction (`kCentreEq`, 3 peaking filters, from
+    `tools/hrtf/HrirTableBuilder`), so a voice keeps the pair's tone
+    without the comb. One-sided and uncorrelated sound stays where it was.
+    The first build (`edcd548`) used a second-order split and no
+    correction, and failed its own CI check: the ripple got worse. An
+    offline model built from the HRIR table found both causes before the
+    fix was pushed (`c842afc`).
+  - **Original** turns both off, so it still matches upstream's Fixed mode.
+    With both off the engine's output is 2.8.0's. Off is still bit-exact.
+  - **Shared state:** flag bits 1 and 2 at offset 84. An older engine
+    rejects them and passes audio through, so the app and the engine must
+    be updated together (the installer does both).
+  - **Not possible, and not attempted:** a 1:1 copy of Apple's spatial
+    audio (proprietary, personalised HRTF, on-device tracking); reading
+    the AirPods' motion sensors on this PC (needs a Microsoft-signed
+    driver while Secure Boot is on); choosing the Bluetooth codec.
+  - 17 new xUnit tests (280). New engine smoke tests: loudness within
+    0.5 dB of the input for both renderers, the limiter ceiling, bit-exact
+    Off, the level match unaffected, a centred source staying centred with
+    less presence ripple, level kept, one-sided input unchanged,
+    uncorrelated input nearly unchanged, and no click on switching.
+  - **CI run #56 (`c842afc`), all jobs green:**
+    - match loudness ends +0.025 dB (Measured) and +0.014 dB (Classic)
+      from the input, and holds loud noise at a 0.891 peak;
+    - voice focus cuts a centred source's 1–8 kHz ripple from 8.77 to
+      5.21 dB, with its balance −3.67/+3.35 dB and its loudness +0.27 dB;
+    - uncorrelated noise changes by 0.05 %;
+    - real-time factor 0.018;
+    - every earlier measurement is unchanged.
+
+    Not installed or heard yet.
+
 - **Engine 2.8.0: centred bass, Punch and Immersive presets, and a blind
   listening test.** These come from an AirPods Pro 3 listening guide the
   owner provided. Details are in `docs/TECHNICAL_REPORT.md` §5.6–5.8.
