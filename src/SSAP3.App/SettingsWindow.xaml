@@ -101,6 +101,8 @@
                                         ToolTip="Close and dry: ±30° at 1 m, little room, bass centred below 120 Hz. Keeps your renderer." />
                                 <Button Content="Immersive" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="ImmersivePreset_OnClick"
                                         ToolTip="Wide and roomy: ±45° at 1.5 m, raised 10°, full room, bass centred below 100 Hz. Keeps your renderer." />
+                                <Button Content="Original" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="OriginalPreset_OnClick"
+                                        ToolTip="SoundStage's own Fixed mode, as the project SSAP3 comes from ships it: Classic renderer, ±38° at 1 m, full room, bass not centred." />
                                 <Button Content="Restore defaults" Style="{StaticResource QuietButtonStyle}" Click="RestoreStage_OnClick" />
                             </StackPanel>
                         </StackPanel>

@@ -119,4 +119,29 @@ public static class SoundstagePresets
         KeepBassCentred = true,
         BassCrossoverHz = 100f,
     };
+
+    /// <summary>The upstream SoundStage Fixed mode's speaker angle (its engine 2.4.0 hard-codes ±38°).</summary>
+    public const float OriginalSpeakerAzimuth = 38f;
+
+    /// <summary>
+    /// SoundStage's own Fixed mode, as the project SSAP3 was forked from ships
+    /// it (SoundStage 0.4.0, engine 2.4.0, upstream commit 114143c). That
+    /// engine is the parametric model SSAP3 keeps as the Classic renderer, with
+    /// its speakers fixed at ±38°, no distance or height change, the full
+    /// room, full intensity and no bass management. At these values the
+    /// Classic renderer reproduces it; the engine's smoke test compares the two
+    /// against a copy of the upstream code. Unlike the other presets this one
+    /// also selects the renderer, because the original only had that one.
+    /// The crossover setting is kept for when centred bass is switched back on.
+    /// </summary>
+    public static SoundstageSettings Original(SoundstageSettings current) => (current ?? SoundstageSettings.Default) with
+    {
+        SpeakerAzimuthDegrees = OriginalSpeakerAzimuth,
+        SpeakerDistanceMeters = 1.0f,
+        SpeakerElevationDegrees = 0f,
+        RoomMix = 1.0f,
+        Intensity = 1.0f,
+        Renderer = SpatialRenderer.Classic,
+        KeepBassCentred = false,
+    };
 }

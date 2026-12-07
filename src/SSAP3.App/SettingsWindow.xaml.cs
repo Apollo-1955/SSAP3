@@ -158,6 +158,8 @@ public partial class SettingsWindow : Window
 
     private void ImmersivePreset_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstagePresets.Immersive(_owner.Settings.Soundstage));
 
+    private void OriginalPreset_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstagePresets.Original(_owner.Settings.Soundstage));
+
     private void ApplyPreset(SoundstageSettings stage)
     {
         _owner.Settings.Soundstage = stage.Sanitized();

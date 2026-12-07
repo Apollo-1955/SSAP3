@@ -137,6 +137,48 @@ public class SoundstagePresetTests
     {
         Assert.Equal(SpatialRenderer.Measured, SoundstagePresets.Punch(null!).Renderer);
         Assert.Equal(SpatialRenderer.Measured, SoundstagePresets.Immersive(null!).Renderer);
+        Assert.Equal(SpatialRenderer.Classic, SoundstagePresets.Original(null!).Renderer);
+    }
+
+    [Theory]
+    [MemberData(nameof(Renderers))]
+    public void Original_is_the_upstream_fixed_mode_whatever_was_chosen_before(SpatialRenderer renderer)
+    {
+        // SoundStage 0.4.0 (engine 2.4.0): the classic model, speakers at ±38°,
+        // no distance or height change, the full room and no bass management.
+        var current = new SoundstageSettings
+        {
+            Renderer = renderer, SpeakerAzimuthDegrees = 60f, SpeakerDistanceMeters = 2.5f,
+            SpeakerElevationDegrees = 20f, RoomMix = 0.3f, Intensity = 0.5f, KeepBassCentred = true, BassCrossoverHz = 145f,
+        };
+        var original = SoundstagePresets.Original(current);
+        Assert.Equal(original, original.Sanitized());
+        Assert.Equal(SpatialRenderer.Classic, original.Renderer);
+        Assert.Equal(38f, original.SpeakerAzimuthDegrees);
+        Assert.Equal(1f, original.SpeakerDistanceMeters);
+        Assert.Equal(0f, original.SpeakerElevationDegrees);
+        Assert.Equal(1f, original.RoomMix);
+        Assert.Equal(1f, original.Intensity);
+        Assert.False(original.KeepBassCentred);
+        Assert.Equal(0f, original.EngineBassCrossoverHz);
+        Assert.Equal(145f, original.BassCrossoverHz);
+    }
+
+    [Fact]
+    public void Original_reaches_the_engine_as_classic_with_no_crossover()
+    {
+        var record = new byte[SharedStateLayout.RecordSize];
+        var stage = SoundstagePresets.Original(SoundstageSettings.Default);
+        var state = new SpatialEngineState(SpatialEngineMode.Fixed, TrackingState.None, Quaternion.Identity, stage, false);
+        SharedStateLayout.WritePayload(record, state, 1);
+        Assert.Equal(0f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.BassCrossoverOffset)));
+        Assert.Equal(38f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.SpeakerAzimuthOffset)));
+        Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.SpeakerDistanceOffset)));
+        Assert.Equal(0f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.SpeakerElevationOffset)));
+        Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.RoomMixOffset)));
+        Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(record.AsSpan(SharedStateLayout.IntensityOffset)));
+        Assert.Equal((int)SpatialRenderer.Classic, BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(SharedStateLayout.RendererOffset)));
+        Assert.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(SharedStateLayout.FlagsOffset)));
     }
 }
 

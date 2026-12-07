@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "ssap3_shared_state.h"
+#include "upstream_fixed_reference.h"
 #include "vst2_abi.h"
 
 namespace
@@ -226,6 +227,38 @@ double Difference(const Buffers& left, const Buffers& right)
         }
     }
     return std::sqrt(squared / static_cast<double>(count));
+}
+
+// Largest sample difference between two renders from `begin` on, both channels.
+double MaxDifference(const Buffers& left, const Buffers& right, std::size_t begin)
+{
+    double maximum = 0.0;
+    for (std::size_t channel = 0; channel < left.size(); ++channel)
+    {
+        for (std::size_t frame = begin; frame < left[channel].size(); ++frame)
+        {
+            const double delta = std::abs(static_cast<double>(left[channel][frame]) - right[channel][frame]);
+            // Written so that a NaN counts as the largest difference.
+            maximum = delta <= maximum ? maximum : (std::isnan(delta) ? std::numeric_limits<double>::infinity() : delta);
+        }
+    }
+    return maximum;
+}
+
+// Upstream SoundStage's Fixed mode (upstream_fixed_reference.h), processed in
+// the same blocks as Stream() gives the plug-in.
+Buffers RenderUpstreamFixed(const Buffers& input, std::int32_t block, float sampleRate)
+{
+    const auto frames = static_cast<std::int32_t>(input[0].size());
+    Buffers output{std::vector<float>(frames), std::vector<float>(frames)};
+    upstream::FixedReference reference(sampleRate);
+    for (std::int32_t offset = 0; offset + block <= frames; offset += block)
+    {
+        const float* inputs[] = {input[0].data() + offset, input[1].data() + offset};
+        float* outputs[] = {output[0].data() + offset, output[1].data() + offset};
+        reference.Process(inputs, outputs, block);
+    }
+    return output;
 }
 
 bool AllFinite(const Buffers& buffers)
@@ -821,6 +854,56 @@ int wmain(int argc, wchar_t** argv)
             Require(loudnessDb > -12.0 && loudnessDb < 3.0, "Fixed-mode loudness is not within -12..+3 dB of the input.");
         }
 
+        // SoundStage's own Fixed mode (the app's Original preset): the Classic
+        // renderer at +/-38 degrees, 1 m, ear height, full room and intensity,
+        // bass not centred, must produce what the upstream engine produces
+        // (a port of its code, upstream_fixed_reference.h) once the 25 ms
+        // fade-in from Off is over. Noise and tones, two block sizes, two rates.
+        double originalMaxDifference = 0.0;
+        double originalLoudnessDb = 0.0;
+        double originalOtherAngleDifference = 0.0;
+        {
+            StateRequest original{};
+            original.mode = 1;
+            original.renderer = 1;
+            original.speakerAzimuth = 38.0f;
+            original.speakerDistance = 1.0f;
+            original.speakerElevation = 0.0f;
+            original.roomMix = 1.0f;
+            original.intensity = 1.0f;
+            original.bassCrossover = 0.0f;
+            for (const float rate : {48000.0f, 44100.0f})
+            {
+                const auto frames = static_cast<std::int32_t>(rate);
+                const auto from = static_cast<std::size_t>(rate * 0.05f);
+                const Buffers noise = MakeNoise(frames, 0.2f);
+                const Buffers tones = MakeTones(frames);
+                for (const Buffers* input : {&noise, &tones})
+                {
+                    for (const std::int32_t block : {480, 128})
+                    {
+                        const Buffers expected = RenderUpstreamFixed(*input, block, rate);
+                        const Buffers actual = Stream(entry, *input, block, [&](std::int32_t) { return original; }, rate);
+                        Require(AllFinite(expected) && AllFinite(actual), "The original Fixed mode is not finite and bounded.");
+                        originalMaxDifference = std::max(originalMaxDifference, MaxDifference(expected, actual, from));
+                        if (rate == 48000.0f && block == 480 && input == &noise)
+                        {
+                            originalLoudnessDb = KWeightedDb(expected, from, expected[0].size()) -
+                                KWeightedDb(noise, from, noise[0].size());
+                            // The comparison can fail: the default +/-30 degrees is not the original.
+                            StateRequest other = original;
+                            other.speakerAzimuth = 30.0f;
+                            const Buffers otherOutput = Stream(entry, noise, block, [&](std::int32_t) { return other; }, rate);
+                            originalOtherAngleDifference = MaxDifference(expected, otherOutput, from);
+                        }
+                    }
+                }
+            }
+            Require(originalMaxDifference < 1.0e-4,
+                "The Original preset (Classic, +/-38 degrees, 1 m, 0 degrees, full room, bass not centred) does not match upstream SoundStage's Fixed mode.");
+            Require(originalOtherAngleDifference > 1.0e-2, "The upstream comparison cannot tell +/-30 degrees from +/-38 degrees.");
+        }
+
         // No clicks while the head turns: a full turn in 2 s, then two abrupt
         // jumps, must not step more than a stationary head at any angle does.
         double sweepRatio = 0.0;
@@ -1111,7 +1194,10 @@ int wmain(int argc, wchar_t** argv)
                   << bassSideOff << " on=" << bassSideOn << ", stage bass=" << bassTone.bassDb << " dB" << std::endl
                   << "Level match (K-weighted dB): input=" << inputDb << ", Off=" << matchedOffDb << ", Measured+bass="
                   << matchedMeasuredDb << " (unmatched " << unmatchedMeasuredDb << "), Classic=" << matchedClassicDb
-                  << std::endl;
+                  << std::endl
+                  << "Original (upstream Fixed) vs ported upstream engine: max sample difference=" << originalMaxDifference
+                  << " (vs +/-30 deg: " << originalOtherAngleDifference << "), loudness vs input=" << originalLoudnessDb
+                  << " dB (K-weighted)" << std::endl;
         return 0;
     }
     catch (const std::exception& exception)
