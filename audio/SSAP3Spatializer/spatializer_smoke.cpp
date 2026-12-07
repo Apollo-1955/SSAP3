@@ -56,6 +56,8 @@ struct StateRequest
     float roomMix = 1.0f;
     float intensity = 1.0f;
     std::int32_t renderer = 0; // 0 = measured, 1 = classic
+    float bassCrossover = 0.0f; // 0 = bass not centred
+    std::uint32_t flags = 0;    // ssap3::kStateFlagLevelMatch
 };
 
 void WriteState(const StateRequest& request)
@@ -140,6 +142,10 @@ void WriteState(const StateRequest& request)
     state->roomMix = request.roomMix;
     state->intensity = request.intensity;
     state->speakerElevationDegrees = request.speakerElevation;
+    state->bassCrossoverHz = request.bassCrossover;
+    state->flags = request.flags;
+    state->reserved2[0] = 0.0f;
+    state->reserved2[1] = 0.0f;
     MemoryBarrier();
     InterlockedExchange(&state->sequence, odd + 1);
 
@@ -288,7 +294,82 @@ bool SameState(const StateRequest& a, const StateRequest& b)
         std::equal(std::begin(a.quaternion), std::end(a.quaternion), std::begin(b.quaternion)) &&
         a.tickOffsetMs == b.tickOffsetMs && a.speakerAzimuth == b.speakerAzimuth &&
         a.speakerDistance == b.speakerDistance && a.speakerElevation == b.speakerElevation &&
-        a.roomMix == b.roomMix && a.intensity == b.intensity && a.renderer == b.renderer;
+        a.roomMix == b.roomMix && a.intensity == b.intensity && a.renderer == b.renderer &&
+        a.bassCrossover == b.bassCrossover && a.flags == b.flags;
+}
+
+// A sine on each channel (amplitude 0 leaves that channel silent).
+Buffers MakeSine(std::int32_t frames, double frequency, float leftAmplitude, float rightAmplitude)
+{
+    Buffers input{std::vector<float>(frames), std::vector<float>(frames)};
+    for (std::int32_t frame = 0; frame < frames; ++frame)
+    {
+        const double value = std::sin(2.0 * 3.141592653589793 * frequency * frame / 48000.0);
+        input[0][frame] = static_cast<float>(leftAmplitude * value);
+        input[1][frame] = static_cast<float>(rightAmplitude * value);
+    }
+    return input;
+}
+
+// RMS of one channel over [begin, end).
+double ChannelRms(const std::vector<float>& signal, std::size_t begin, std::size_t end)
+{
+    double sum = 0.0;
+    for (std::size_t index = begin; index < end; ++index)
+    {
+        sum += static_cast<double>(signal[index]) * signal[index];
+    }
+    return std::sqrt(sum / static_cast<double>(std::max<std::size_t>(end - begin, 1)));
+}
+
+// How different the two ears are over [begin, end): RMS(L - R) / RMS(L + R).
+double EarDifference(const Buffers& buffers, std::size_t begin, std::size_t end)
+{
+    double difference = 0.0;
+    double sum = 0.0;
+    for (std::size_t index = begin; index < end; ++index)
+    {
+        const double left = buffers[0][index];
+        const double right = buffers[1][index];
+        difference += (left - right) * (left - right);
+        sum += (left + right) * (left + right);
+    }
+    return std::sqrt(difference / std::max(sum, 1.0e-30));
+}
+
+// K-weighted level of both channels over [begin, end), in dB: ITU-R BS.1770's
+// channel sum without the -0.691 offset or gating. Uses the standard's
+// published 48 kHz coefficients, independent of the engine's own design.
+double KWeightedDb(const Buffers& buffers, std::size_t begin, std::size_t end)
+{
+    constexpr double shelfB[3] = {1.53512485958697, -2.69169618940638, 1.19839281085285};
+    constexpr double shelfA[2] = {-1.69065929318241, 0.73248077421585};
+    constexpr double highB[3] = {1.0, -2.0, 1.0};
+    constexpr double highA[2] = {-1.99004745483398, 0.99007225036621};
+    double total = 0.0;
+    for (const auto& channel : buffers)
+    {
+        double shelf[2] = {0.0, 0.0};
+        double high[2] = {0.0, 0.0};
+        double sum = 0.0;
+        const std::size_t last = std::min(end, channel.size());
+        for (std::size_t index = 0; index < last; ++index)
+        {
+            const double x = channel[index];
+            const double y = shelfB[0] * x + shelf[0];
+            shelf[0] = shelfB[1] * x - shelfA[0] * y + shelf[1];
+            shelf[1] = shelfB[2] * x - shelfA[1] * y;
+            const double z = highB[0] * y + high[0];
+            high[0] = highB[1] * y - highA[0] * z + high[1];
+            high[1] = highB[2] * y - highA[1] * z;
+            if (index >= begin)
+            {
+                sum += z * z;
+            }
+        }
+        total += sum / static_cast<double>(std::max<std::size_t>(last - std::min(begin, last), 1));
+    }
+    return 10.0 * std::log10(std::max(total, 1.0e-30));
 }
 
 // Deterministic, uncorrelated white noise in each channel.
@@ -819,8 +900,165 @@ int wmain(int argc, wchar_t** argv)
                 "Off is not bit-exact after the soundstage was on.");
         }
 
+        // ---- Centred bass (engine 2.8.0) ----
+        StateRequest bassOn = fixed;
+        bassOn.bassCrossover = 120.0f;
+
+        // Off stays bit-exact with centred bass selected.
+        {
+            StateRequest offBass = off;
+            offBass.bassCrossover = 120.0f;
+            const Buffers offBassOutput = Render(entry, offBass, input);
+            Require(offBassOutput[0] == input[0] && offBassOutput[1] == input[1], "Off is not bit-exact with centred bass selected.");
+        }
+
+        // Crossovers outside 60-160 Hz (other than 0) and unknown flags reject the whole record.
+        for (const float bad : {-1.0f, 30.0f, 59.0f, 161.0f, 500.0f, kNaN, kInfinity})
+        {
+            StateRequest badBass = fixed;
+            badBass.bassCrossover = bad;
+            const Buffers badOutput = Render(entry, badBass, input);
+            Require(badOutput[0] == input[0] && badOutput[1] == input[1], "An invalid bass crossover was not rejected.");
+        }
+        for (const std::uint32_t bad : {2u, 0x80000000u, 0xFFFFFFFFu})
+        {
+            StateRequest badFlags = fixed;
+            badFlags.flags = bad;
+            const Buffers badOutput = Render(entry, badFlags, input);
+            Require(badOutput[0] == input[0] && badOutput[1] == input[1], "Unknown state flags were not rejected.");
+        }
+
+        // The crossover sums flat: a centred tone (the stage is symmetric,
+        // so both ears already match) keeps its level with centred bass on,
+        // below, at and above the crossover. Room off: only the crossover differs.
+        double crossoverDeviationDb = 0.0;
+        {
+            constexpr std::int32_t block = 256;
+            constexpr std::int32_t frames = block * 120; // 0.64 s
+            for (const double frequency : {40.0, 80.0, 120.0, 160.0, 240.0})
+            {
+                StateRequest dryStage = fixed;
+                dryStage.roomMix = 0.0f;
+                StateRequest dryBass = dryStage;
+                dryBass.bassCrossover = 120.0f;
+                const Buffers tone = MakeSine(frames, frequency, 0.3f, 0.3f);
+                const Buffers plainOutput = Stream(entry, tone, block, [&dryStage](std::int32_t) { return dryStage; });
+                const Buffers bassOutput = Stream(entry, tone, block, [&dryBass](std::int32_t) { return dryBass; });
+                const std::size_t from = static_cast<std::size_t>(frames) / 2;
+                const double deviation = 20.0 * std::log10(
+                    ChannelRms(bassOutput[0], from, static_cast<std::size_t>(frames)) /
+                    ChannelRms(plainOutput[0], from, static_cast<std::size_t>(frames)));
+                crossoverDeviationDb = std::max(crossoverDeviationDb, std::abs(deviation));
+            }
+            Require(crossoverDeviationDb < 0.3, "Centred bass changes the level of a centred tone by 0.3 dB or more (40-240 Hz).");
+        }
+
+        // A 50 Hz tone on the left input only (room on): without centred bass
+        // the ears differ (timing, level, room); with it they match.
+        double bassSideOff = 0.0;
+        double bassSideOn = 0.0;
+        {
+            constexpr std::int32_t block = 256;
+            constexpr std::int32_t frames = block * 200; // 1.07 s
+            const Buffers tone = MakeSine(frames, 50.0, 0.3f, 0.0f);
+            const Buffers plainOutput = Stream(entry, tone, block, [&fixed](std::int32_t) { return fixed; });
+            const Buffers bassOutput = Stream(entry, tone, block, [&bassOn](std::int32_t) { return bassOn; });
+            const std::size_t from = static_cast<std::size_t>(frames) / 2;
+            bassSideOff = EarDifference(plainOutput, from, static_cast<std::size_t>(frames));
+            bassSideOn = EarDifference(bassOutput, from, static_cast<std::size_t>(frames));
+            // At 50 Hz the 120 Hz high half passes about 3 % of the old difference.
+            Require(bassSideOn < 0.02 && bassSideOn < 0.1 * bassSideOff,
+                "Centred bass did not make a 50 Hz tone from the left speaker the same at both ears.");
+            Require(AllFinite(bassOutput), "Centred bass produced non-finite output.");
+        }
+
+        // With centred bass the stage keeps its timbre limits.
+        const EarResponse bassLeft30 = ImpulseResponse(entry, bassOn, 0);
+        const EarResponse bassRight30 = ImpulseResponse(entry, bassOn, 1);
+        const ToneBalance bassTone = StageTone(bassLeft30.left, bassRight30.left, 48000.0);
+        Require(bassTone.bassDb > -3.0 && bassTone.bassDb < 3.0, "With centred bass, the stage's bass (40-160 Hz) is not within 3 dB of its mid-range.");
+        Require(bassTone.lowestDb > -6.0 && bassTone.highestDb < 4.0,
+            "With centred bass, the stage's 1/3-octave balance (40 Hz - 12.5 kHz) is outside -6/+4 dB of its mid-range.");
+        Require(IldDb(bassLeft30) < -6.0 && ItdMs(bassLeft30) < -0.15,
+            "Centred bass moved the left speaker (ILD/ITD above the crossover).");
+
+        // Switching centred bass on and off fades (no click).
+        {
+            constexpr std::int32_t block = 256;
+            StateRequest still = fixed;
+            still.roomMix = 0.0f;
+            float baseline = 0.0f;
+            for (const float crossover : {0.0f, 120.0f})
+            {
+                still.bassCrossover = crossover;
+                const Buffers output = Stream(entry, MakeTones(block * 64), block, [&still](std::int32_t) { return still; });
+                baseline = std::max(baseline, MaxStepBoth(output, static_cast<std::size_t>(block) * 16));
+            }
+
+            StateRequest switching = still;
+            const Buffers switched = Stream(entry, MakeTones(block * 96), block, [&switching](std::int32_t index)
+            {
+                switching.bassCrossover = (index / 32) % 2 == 0 ? 0.0f : 120.0f;
+                return switching;
+            });
+            Require(MaxStepBoth(switched, static_cast<std::size_t>(block) * 16) < baseline * 1.3f,
+                "Switching centred bass produced a step (click).");
+        }
+
+        // ---- Level match for the blind listening test (engine 2.8.0) ----
+        // Off, Measured with centred bass and Classic end up equally loud
+        // (K-weighted), and nothing is ever turned up.
+        double matchedOffDb = 0.0;
+        double matchedMeasuredDb = 0.0;
+        double matchedClassicDb = 0.0;
+        double unmatchedMeasuredDb = 0.0;
+        double inputDb = 0.0;
+        {
+            constexpr std::int32_t block = 480; // 10 ms, 100 blocks per second
+            constexpr std::int32_t second = 48000;
+            const Buffers noise = MakeNoise(second * 8, 0.1f);
+            StateRequest matched = bassOn;
+            matched.flags = ssap3::kStateFlagLevelMatch;
+            StateRequest matchedOff = matched;
+            matchedOff.mode = 0;
+            StateRequest matchedClassic = matched;
+            matchedClassic.renderer = 1;
+            matchedClassic.bassCrossover = 0.0f;
+            const Buffers output = Stream(entry, noise, block, [&](std::int32_t index)
+            {
+                return index < 400 ? matchedOff : (index < 600 ? matched : matchedClassic);
+            });
+            Require(AllFinite(output), "Level-matched output is not finite and bounded.");
+            const auto at = [](double seconds) { return static_cast<std::size_t>(seconds * 48000.0); };
+            inputDb = KWeightedDb(noise, at(3.0), at(4.0));
+            matchedOffDb = KWeightedDb(output, at(3.0), at(4.0));
+            matchedMeasuredDb = KWeightedDb(output, at(4.5), at(6.0));
+            matchedClassicDb = KWeightedDb(output, at(6.5), at(8.0));
+            const Buffers unmatched = Render(entry, bassOn, MakeNoise(second * 2, 0.1f));
+            unmatchedMeasuredDb = KWeightedDb(unmatched, at(1.0), at(2.0));
+            Require(std::abs(matchedOffDb - matchedMeasuredDb) < 0.5 && std::abs(matchedOffDb - matchedClassicDb) < 0.5,
+                "Level match left Off, Measured and Classic more than 0.5 dB apart.");
+            Require(matchedOffDb < inputDb + 0.05 && matchedMeasuredDb < unmatchedMeasuredDb + 0.3,
+                "Level match turned a variant up.");
+        }
+
+        // Ending the test returns Off to bit-exact pass-through.
+        {
+            constexpr std::int32_t block = 480;
+            StateRequest matchedOff = off;
+            matchedOff.flags = ssap3::kStateFlagLevelMatch;
+            matchedOff.bassCrossover = 120.0f;
+            const Buffers noise = MakeNoise(48000 * 3, 0.1f);
+            const Buffers output = Stream(entry, noise, block, [&](std::int32_t index) { return index < 200 ? matchedOff : off; });
+            const auto from = static_cast<std::ptrdiff_t>(48000) * 5 / 2; // the gain glides back within 0.5 s
+            Require(std::equal(output[0].begin() + from, output[0].end(), noise[0].begin() + from) &&
+                    std::equal(output[1].begin() + from, output[1].end(), noise[1].begin() + from),
+                "Off is not bit-exact after a level-matched listening test.");
+        }
+
         // Real-time headroom: 10 s at 48 kHz in 10 ms blocks with the head
-        // turning continuously (filters rebuilt and crossfaded every block).
+        // turning continuously (filters rebuilt and crossfaded every block),
+        // centred bass on and the level match running (the heaviest case).
         double realTimeFactor = 0.0;
         {
             constexpr std::int32_t block = 480;
@@ -828,6 +1066,8 @@ int wmain(int argc, wchar_t** argv)
             Buffers tones = MakeTones(block * blocks);
             Buffers output{std::vector<float>(tones[0].size()), std::vector<float>(tones[1].size())};
             StateRequest moving = tracked;
+            moving.bassCrossover = 120.0f;
+            moving.flags = ssap3::kStateFlagLevelMatch;
             WriteState(moving);
             Plugin plugin(entry);
             LARGE_INTEGER frequency{};
@@ -866,7 +1106,12 @@ int wmain(int argc, wchar_t** argv)
                   << tone.highestDb << " dB; classic at -30 deg: ILD=" << IldDb(classicLeft) << " dB, ITD="
                   << ItdMs(classicLeft) << " ms" << std::endl
                   << "Loudness vs input=" << loudnessDb << " dB, head-sweep step ratio=" << sweepRatio
-                  << ", real-time factor=" << realTimeFactor << std::endl;
+                  << ", real-time factor=" << realTimeFactor << std::endl
+                  << "Centred bass: crossover deviation=" << crossoverDeviationDb << " dB, 50 Hz ear difference off="
+                  << bassSideOff << " on=" << bassSideOn << ", stage bass=" << bassTone.bassDb << " dB" << std::endl
+                  << "Level match (K-weighted dB): input=" << inputDb << ", Off=" << matchedOffDb << ", Measured+bass="
+                  << matchedMeasuredDb << " (unmatched " << unmatchedMeasuredDb << "), Classic=" << matchedClassicDb
+                  << std::endl;
         return 0;
     }
     catch (const std::exception& exception)

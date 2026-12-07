@@ -26,6 +26,9 @@ public sealed record SoundstageSettings
     public const float MaxSpeakerDistance = 5f;
     public const float MinSpeakerElevation = -30f;
     public const float MaxSpeakerElevation = 30f;
+    public const float MinBassCrossover = 60f;
+    public const float MaxBassCrossover = 160f;
+    public const float DefaultBassCrossover = 120f;
 
     public static SoundstageSettings Default { get; } = new();
 
@@ -45,6 +48,20 @@ public sealed record SoundstageSettings
     /// <summary>Direct-path renderer; settings saved before it existed load as <see cref="SpatialRenderer.Measured"/>.</summary>
     public SpatialRenderer Renderer { get; init; } = SpatialRenderer.Measured;
 
+    /// <summary>
+    /// Below <see cref="BassCrossoverHz"/> both ears get the same, room-free
+    /// direct-path bass, so the kick and 808 stay centred and dry (engine 2.8.0).
+    /// On by default; settings saved before it existed load with it on.
+    /// </summary>
+    public bool KeepBassCentred { get; init; } = true;
+
+    /// <summary>Crossover for <see cref="KeepBassCentred"/>, 60 to 160 Hz.</summary>
+    public float BassCrossoverHz { get; init; } = DefaultBassCrossover;
+
+    /// <summary>The value the engine receives at offset 52: 0 when bass is not centred.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public float EngineBassCrossoverHz => KeepBassCentred ? BassCrossoverHz : 0f;
+
     /// <summary>Returns a copy with every value clamped into its valid range; NaN becomes the default.</summary>
     public SoundstageSettings Sanitized() => new()
     {
@@ -54,8 +71,52 @@ public sealed record SoundstageSettings
         RoomMix = Clamp(RoomMix, 0f, 1f, 1f),
         Intensity = Clamp(Intensity, 0f, 1f, 1f),
         Renderer = Enum.IsDefined(Renderer) ? Renderer : SpatialRenderer.Measured,
+        KeepBassCentred = KeepBassCentred,
+        BassCrossoverHz = Clamp(BassCrossoverHz, MinBassCrossover, MaxBassCrossover, DefaultBassCrossover),
     };
 
     private static float Clamp(float value, float minimum, float maximum, float fallback) =>
         float.IsFinite(value) ? Math.Clamp(value, minimum, maximum) : fallback;
+}
+
+/// <summary>
+/// One-click starting points for the Soundstage tab. They only set the
+/// existing controls and keep the chosen renderer. The values follow common
+/// mixing practice (room reflections soften attack; bass is kept centred), not
+/// a measurement of what sounds best, so they are a place to start listening from.
+/// </summary>
+public static class SoundstagePresets
+{
+    /// <summary>
+    /// Close and dry: a standard ±30° pair at 1 m with little room, and the
+    /// bass centred below 120 Hz, so kicks and transients stay hard-edged.
+    /// The distance stays at 1 m because closer raises the direct level and
+    /// would cut into clipping headroom.
+    /// </summary>
+    public static SoundstageSettings Punch(SoundstageSettings current) => (current ?? SoundstageSettings.Default) with
+    {
+        SpeakerAzimuthDegrees = 30f,
+        SpeakerDistanceMeters = 1.0f,
+        SpeakerElevationDegrees = 0f,
+        RoomMix = 0.2f,
+        Intensity = 1.0f,
+        KeepBassCentred = true,
+        BassCrossoverHz = 120f,
+    };
+
+    /// <summary>
+    /// Wide and roomy: a ±45° pair at 1.5 m, slightly raised, with the full
+    /// room, and the bass still centred (below 100 Hz) so it keeps its weight.
+    /// It sounds quieter than Punch, because the speakers are further away.
+    /// </summary>
+    public static SoundstageSettings Immersive(SoundstageSettings current) => (current ?? SoundstageSettings.Default) with
+    {
+        SpeakerAzimuthDegrees = 45f,
+        SpeakerDistanceMeters = 1.5f,
+        SpeakerElevationDegrees = 10f,
+        RoomMix = 1.0f,
+        Intensity = 1.0f,
+        KeepBassCentred = true,
+        BassCrossoverHz = 100f,
+    };
 }

@@ -93,11 +93,71 @@
                             <Slider x:Name="RoomSlider" Minimum="0" Maximum="1" ValueChanged="StageSlider_OnValueChanged" />
                             <TextBlock x:Name="IntensityLabel" Text="Spatial intensity" FontSize="12" />
                             <Slider x:Name="IntensitySlider" Minimum="0" Maximum="1" ValueChanged="StageSlider_OnValueChanged" />
-                            <Button Content="Restore defaults" Style="{StaticResource QuietButtonStyle}" HorizontalAlignment="Left" Click="RestoreStage_OnClick" />
+                            <CheckBox x:Name="BassCentredCheck" Content="Keep bass centred: both ears get the same dry bass below the crossover" Click="Renderer_OnChanged" />
+                            <TextBlock x:Name="CrossoverLabel" Text="Bass crossover" FontSize="12" Margin="0,4,0,0" />
+                            <Slider x:Name="CrossoverSlider" Minimum="60" Maximum="160" IsSnapToTickEnabled="True" TickFrequency="5" ValueChanged="StageSlider_OnValueChanged" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Punch" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="PunchPreset_OnClick"
+                                        ToolTip="Close and dry: ±30° at 1 m, little room, bass centred below 120 Hz. Keeps your renderer." />
+                                <Button Content="Immersive" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="ImmersivePreset_OnClick"
+                                        ToolTip="Wide and roomy: ±45° at 1.5 m, raised 10°, full room, bass centred below 100 Hz. Keeps your renderer." />
+                                <Button Content="Restore defaults" Style="{StaticResource QuietButtonStyle}" Click="RestoreStage_OnClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
+                               Text="Measured uses head-related responses from a generic dummy head (MIT KEMAR), interpolated for every head direction and equalised so the stage sounds tonally neutral. Classic is the earlier model. Both add a compact treated room, and switching between them is seamless, so compare them while listening. Neither is personalised: they do not give Apple's Personalized Spatial Audio or use an ear scan." />
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
+                               Text="Keep bass centred: bass carries almost no direction cue, so below the crossover both ears get the same signal, the direct path without the room. The kick and 808 stay centred and tight; everything above the crossover is placed as before. It adds no bass. Turn it off to hear the full stereo bass." />
+                    <TextBlock Style="{StaticResource Note}"
+                               Text="Presets are starting points from common mixing practice, not measured optima. Punch keeps the room low because reflections arriving after a hit soften its attack. Immersive moves the speakers wider and further away with the full room, so it also sounds quieter. Compare them in the Listening test tab." />
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <TabItem Header="Listening test" x:Name="ListeningTestTab">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Blind A/B test" Style="{StaticResource Heading}" />
+                            <TextBlock Style="{StaticResource Note}" Margin="0,0,0,10"
+                                       Text="SSAP3 shuffles the settings you tick behind letters, so you score what you hear rather than what you expect. The engine matches their loudness on the music you are playing (K-weighted, the louder ones are turned down), because louder almost always sounds punchier. Every Fixed variant uses your current speaker angle, distance, height, room, intensity and crossover." />
+                            <TextBlock Text="Compare" FontSize="12" Margin="0,0,0,4" />
+                            <StackPanel x:Name="VariantPanel" Margin="0,0,0,10" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="StartTestButton" Content="Start test" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="StartTest_OnClick" />
+                                <Button x:Name="EndTestButton" Content="End test" Style="{StaticResource QuietButtonStyle}" IsEnabled="False" Click="EndTest_OnClick" />
+                            </StackPanel>
+                            <TextBlock x:Name="TestStatusText" Style="{StaticResource Note}" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ScoringCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Listen and score" Style="{StaticResource Heading}" />
+                            <WrapPanel x:Name="LetterPanel" Margin="0,0,0,10" />
+                            <TextBlock x:Name="ScoringTitle" FontSize="12" Margin="0,0,0,6" />
+                            <Grid x:Name="ScoreGrid">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="44" />
+                                </Grid.ColumnDefinitions>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Note}" Margin="0,4,0,10"
+                                       Text="1 is poor, 10 is excellent; leave a row at the far left (–) to skip it. Each letter keeps its own scores." />
+                            <Button x:Name="RevealButton" Content="Reveal results" Style="{StaticResource QuietButtonStyle}" HorizontalAlignment="Left" Click="Reveal_OnClick" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ResultsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Results" Style="{StaticResource Heading}" />
+                            <TextBlock x:Name="ResultsText" FontFamily="Cascadia Mono, Consolas" FontSize="11" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="ResultsSavedText" Style="{StaticResource Note}" Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Note}"
-                               Text="Measured uses head-related responses from a generic dummy head (MIT KEMAR), interpolated for every head direction and equalised so the stage sounds tonally neutral. Classic is the earlier model. Both add a compact treated room, and switching between them is seamless, so compare them while listening. Neither is personalised: they do not give Apple's Personalized Spatial Audio or use an ear scan." />
+                               Text="Before you start: play a 30-60 second passage with a hard hit, a clear vocal and something wide, on repeat. Keep the Windows volume on one step for the whole test; the AirPods change their bass and treble with volume. Use Noise Cancellation, not Adaptive, and check the ear-tip seal. Give the engine about 5 seconds of music to measure the levels before you judge. Head tracked is not offered: there is no real head tracking on this PC yet, and a moving stage cannot be compared blind." />
                 </StackPanel>
             </ScrollViewer>
         </TabItem>

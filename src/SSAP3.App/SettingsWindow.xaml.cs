@@ -9,21 +9,31 @@ using SSAP3.Core.Spatial;
 using SSAP3.Diagnostics;
 using SSAP3.Platform.Windows;
 using Button = System.Windows.Controls.Button;
+using CheckBox = System.Windows.Controls.CheckBox;
+using RadioButton = System.Windows.Controls.RadioButton;
 
 namespace SSAP3.App;
 
 public partial class SettingsWindow : Window
 {
     private readonly MainWindow _owner;
+    private readonly List<CheckBox> _variantChecks = [];
+    private readonly List<Slider> _scoreSliders = [];
+    private readonly List<TextBlock> _scoreValues = [];
+    private readonly List<RadioButton> _letterButtons = [];
+    private BlindListeningTest? _test;
     private bool _loading;
+    private bool _scoresLoading;
 
     internal SettingsWindow(MainWindow owner)
     {
         _owner = owner;
         InitializeComponent();
+        BuildListeningTestControls();
         LoadFromSettings();
         VersionText.Text = "Version " + (Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown");
+        Closed += (_, _) => EndListeningTest();
     }
 
     internal void Render(ServiceSnapshot snapshot)
@@ -89,6 +99,9 @@ public partial class SettingsWindow : Window
         IntensitySlider.Value = stage.Intensity;
         RendererMeasuredRadio.IsChecked = stage.Renderer == SpatialRenderer.Measured;
         RendererClassicRadio.IsChecked = stage.Renderer == SpatialRenderer.Classic;
+        BassCentredCheck.IsChecked = stage.KeepBassCentred;
+        CrossoverSlider.Value = stage.BassCrossoverHz;
+        CrossoverSlider.IsEnabled = stage.KeepBassCentred;
         HeadTrackingCheck.IsChecked = settings.HeadTrackingEnabled;
         DriftCheck.IsChecked = settings.DriftCorrection;
         InvertYawCheck.IsChecked = settings.InvertYaw;
@@ -125,17 +138,321 @@ public partial class SettingsWindow : Window
             RoomMix = (float)RoomSlider.Value,
             Intensity = (float)IntensitySlider.Value,
             Renderer = RendererClassicRadio.IsChecked == true ? SpatialRenderer.Classic : SpatialRenderer.Measured,
+            KeepBassCentred = BassCentredCheck.IsChecked == true,
+            BassCrossoverHz = (float)CrossoverSlider.Value,
         }.Sanitized();
+        CrossoverSlider.IsEnabled = BassCentredCheck.IsChecked == true;
         _owner.ApplySettings();
         UpdateLabels();
         DrawRoom(_owner.LatestSnapshot?.Pose.YawDegrees ?? 0f);
+        PlayCurrentLetter();
     }
 
-    private void RestoreStage_OnClick(object sender, RoutedEventArgs e)
+    private void RestoreStage_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstageSettings.Default);
+
+    private void PunchPreset_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstagePresets.Punch(_owner.Settings.Soundstage));
+
+    private void ImmersivePreset_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstagePresets.Immersive(_owner.Settings.Soundstage));
+
+    private void ApplyPreset(SoundstageSettings stage)
     {
-        _owner.Settings.Soundstage = SoundstageSettings.Default;
+        _owner.Settings.Soundstage = stage.Sanitized();
         _owner.ApplySettings();
         LoadFromSettings();
+        PlayCurrentLetter();
+    }
+
+    // ---- Blind listening test ----
+
+    private void BuildListeningTestControls()
+    {
+        foreach (var variant in ListeningVariant.All)
+        {
+            var check = new CheckBox
+            {
+                Content = variant.Name,
+                Tag = variant,
+                IsChecked = variant == ListeningVariant.Off ||
+                    variant == ListeningVariant.MeasuredCentredBass ||
+                    variant == ListeningVariant.MeasuredFullBass,
+            };
+            VariantPanel.Children.Add(check);
+            _variantChecks.Add(check);
+        }
+
+        for (var row = 0; row < BlindListeningTest.Attributes.Count; row++)
+        {
+            ScoreGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock { Text = BlindListeningTest.Attributes[row], FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            var slider = new Slider
+            {
+                Minimum = 0,
+                Maximum = BlindListeningTest.MaxScore,
+                IsSnapToTickEnabled = true,
+                TickFrequency = 1,
+                Tag = row,
+                Margin = new Thickness(0, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            slider.ValueChanged += ScoreSlider_OnValueChanged;
+            var value = new TextBlock { Text = "–", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+            Grid.SetRow(label, row);
+            Grid.SetRow(slider, row);
+            Grid.SetColumn(slider, 1);
+            Grid.SetRow(value, row);
+            Grid.SetColumn(value, 2);
+            ScoreGrid.Children.Add(label);
+            ScoreGrid.Children.Add(slider);
+            ScoreGrid.Children.Add(value);
+            _scoreSliders.Add(slider);
+            _scoreValues.Add(value);
+        }
+    }
+
+    private void StartTest_OnClick(object sender, RoutedEventArgs e)
+    {
+        var chosen = _variantChecks.Where(check => check.IsChecked == true).Select(check => (ListeningVariant)check.Tag).ToList();
+        if (chosen.Count < BlindListeningTest.MinVariants)
+        {
+            TestStatusText.Text = "Tick at least two settings to compare.";
+            return;
+        }
+
+        if (_owner.LatestSnapshot is not { SpatialEngineInstalled: true })
+        {
+            TestStatusText.Text = "The spatial engine is not installed or not reachable, so SSAP3 cannot switch or level-match the settings.";
+            return;
+        }
+
+        _test = new BlindListeningTest(chosen);
+        LetterPanel.Children.Clear();
+        _letterButtons.Clear();
+        for (var index = 0; index < _test.Count; index++)
+        {
+            var letter = index;
+            var button = new RadioButton
+            {
+                Content = BlindListeningTest.LabelOf(index),
+                GroupName = "BlindLetter",
+                Style = (Style)FindResource("SegmentStyle"),
+                Width = 52,
+                Margin = new Thickness(0, 0, 6, 6),
+                ToolTip = "Play " + BlindListeningTest.LabelOf(index),
+            };
+            button.Checked += (_, _) => SelectLetter(letter);
+            LetterPanel.Children.Add(button);
+            _letterButtons.Add(button);
+        }
+
+        foreach (var check in _variantChecks)
+        {
+            check.IsEnabled = false;
+        }
+
+        StartTestButton.IsEnabled = false;
+        EndTestButton.IsEnabled = true;
+        RevealButton.IsEnabled = true;
+        ScoringCard.Visibility = Visibility.Visible;
+        ResultsCard.Visibility = Visibility.Collapsed;
+        foreach (var slider in _scoreSliders)
+        {
+            slider.IsEnabled = true;
+        }
+
+        _letterButtons[0].IsChecked = true;
+        TestStatusText.Text = $"Test running with {_test.Count} hidden settings. Your saved mode is paused until you end the test. Give the engine about 5 seconds of music to match the levels before you judge.";
+    }
+
+    private void SelectLetter(int index)
+    {
+        if (_test is null)
+        {
+            return;
+        }
+
+        _test.Select(index);
+        PlayCurrentLetter();
+        _scoresLoading = true;
+        for (var row = 0; row < _scoreSliders.Count; row++)
+        {
+            var score = _test.GetScore(index, row);
+            _scoreSliders[row].Value = score ?? 0;
+            _scoreValues[row].Text = score?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
+        }
+
+        _scoresLoading = false;
+        UpdateScoringTitle();
+    }
+
+    /// <summary>Sends the selected letter's variant to the engine (with the current soundstage).</summary>
+    private void PlayCurrentLetter()
+    {
+        if (_test is not null)
+        {
+            _owner.Service.SetListeningTestState(_test.EngineStateFor(_test.Current, _owner.Settings.Soundstage));
+        }
+    }
+
+    private void ScoreSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_scoresLoading || _test is null || _test.Revealed || sender is not Slider { Tag: int row } slider)
+        {
+            return;
+        }
+
+        var value = (int)Math.Round(slider.Value);
+        int? score = value >= BlindListeningTest.MinScore ? value : null;
+        _test.SetScore(_test.Current, row, score);
+        _scoreValues[row].Text = score?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
+        UpdateScoringTitle();
+    }
+
+    private void UpdateScoringTitle()
+    {
+        if (_test is not null)
+        {
+            ScoringTitle.Text = $"Playing and scoring {BlindListeningTest.LabelOf(_test.Current)} · {_test.ScoredCount(_test.Current)} of {BlindListeningTest.Attributes.Count} rows scored";
+        }
+    }
+
+    private void Reveal_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_test is null || _test.Revealed)
+        {
+            return;
+        }
+
+        var unscored = Enumerable.Range(0, _test.Count).Where(index => _test.ScoredCount(index) == 0).Select(BlindListeningTest.LabelOf).ToList();
+        if (unscored.Count > 0 &&
+            System.Windows.MessageBox.Show(
+                this,
+                $"{string.Join(", ", unscored)} {(unscored.Count == 1 ? "has" : "have")} no scores yet. Reveal anyway? Scores cannot be changed afterwards.",
+                "Reveal results",
+                MessageBoxButton.OKCancel,
+                MessageBoxImage.Question) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        var results = _test.Reveal();
+        foreach (var slider in _scoreSliders)
+        {
+            slider.IsEnabled = false;
+        }
+
+        RevealButton.IsEnabled = false;
+        ResultsText.Text = FormatResults(results);
+        ResultsSavedText.Text = SaveResults(results);
+        ResultsCard.Visibility = Visibility.Visible;
+        TestStatusText.Text = "Revealed. The letters still play their settings, so you can listen again knowing which is which. End the test to return to your saved mode.";
+    }
+
+    private static string FormatResults(IReadOnlyList<ListeningResult> results)
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append("Row".PadRight(20));
+        foreach (var result in results)
+        {
+            text.Append(result.Label.PadLeft(5));
+        }
+
+        text.AppendLine();
+        for (var row = 0; row < BlindListeningTest.Attributes.Count; row++)
+        {
+            text.Append(BlindListeningTest.Attributes[row].PadRight(20));
+            foreach (var result in results)
+            {
+                text.Append((result.Scores[row]?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–").PadLeft(5));
+            }
+
+            text.AppendLine();
+        }
+
+        text.Append("Average".PadRight(20));
+        foreach (var result in results)
+        {
+            text.Append((result.Average?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "–").PadLeft(5));
+        }
+
+        text.AppendLine().AppendLine();
+        foreach (var result in results)
+        {
+            text.AppendLine($"{result.Label} = {result.Variant.Name}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    /// <summary>Saves the revealed results as JSON in %LocalAppData%\SSAP3\ListeningTests (this PC only).</summary>
+    private string SaveResults(IReadOnlyList<ListeningResult> results)
+    {
+        try
+        {
+            var folder = Path.Combine(Path.GetDirectoryName(Ssap3UserSettings.FilePath)!, "ListeningTests");
+            Directory.CreateDirectory(folder);
+            var now = DateTimeOffset.Now;
+            var path = Path.Combine(folder, $"listening-test-{now:yyyyMMdd-HHmmss}.json");
+            var stage = _owner.Settings.Soundstage;
+            var document = new
+            {
+                Taken = now,
+                LevelMatched = true,
+                Stage = new
+                {
+                    stage.SpeakerAzimuthDegrees,
+                    stage.SpeakerDistanceMeters,
+                    stage.SpeakerElevationDegrees,
+                    stage.RoomMix,
+                    stage.Intensity,
+                    stage.BassCrossoverHz,
+                },
+                Attributes = BlindListeningTest.Attributes,
+                Variants = results.Select(result => new
+                {
+                    result.Label,
+                    result.Variant.Name,
+                    Mode = result.Variant.Mode.ToString(),
+                    Renderer = result.Variant.Mode == SpatialEngineMode.Off ? null : result.Variant.Renderer.ToString(),
+                    BassCentred = result.Variant.Mode != SpatialEngineMode.Off && result.Variant.KeepBassCentred,
+                    result.Scores,
+                    result.Average,
+                }),
+            };
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(document, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            return $"Saved on this PC: {path}";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Ssap3AppLog.Write($"Listening test results could not be saved: {exception.Message}");
+            return "The results could not be saved (see the log). Copy them from above if you want to keep them.";
+        }
+    }
+
+    private void EndTest_OnClick(object sender, RoutedEventArgs e)
+    {
+        EndListeningTest();
+        TestStatusText.Text = "Test ended. Your saved mode and soundstage are back.";
+    }
+
+    private void EndListeningTest()
+    {
+        if (_test is null)
+        {
+            return;
+        }
+
+        _test = null;
+        _owner.Service.SetListeningTestState(null);
+        foreach (var check in _variantChecks)
+        {
+            check.IsEnabled = true;
+        }
+
+        StartTestButton.IsEnabled = true;
+        EndTestButton.IsEnabled = false;
+        ScoringCard.Visibility = Visibility.Collapsed;
+        LetterPanel.Children.Clear();
+        _letterButtons.Clear();
     }
 
     private void Calibration_OnChanged(object sender, RoutedEventArgs e)
@@ -278,6 +595,9 @@ public partial class SettingsWindow : Window
         ElevationLabel.Text = $"Height: {ElevationSlider.Value:+0;-0;0}°";
         RoomLabel.Text = $"Room reflections: {RoomSlider.Value:P0}";
         IntensityLabel.Text = $"Spatial intensity: {IntensitySlider.Value:P0}";
+        CrossoverLabel.Text = BassCentredCheck.IsChecked == true
+            ? $"Bass crossover: {CrossoverSlider.Value:0} Hz"
+            : "Bass crossover (off: the bass keeps its stereo placement)";
         SilenceLabel.Text = $"Silence before restoring: {SilenceSlider.Value:0} s";
     }
 

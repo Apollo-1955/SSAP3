@@ -7,8 +7,8 @@
  * before use (see Ssap3ValidateState in ssap3_spatializer.cpp).
  *
  * Layout (little-endian, natural alignment, 96 bytes at offset 0 of a
- * 4096-byte file). It must stay identical to SharedStateV2Layout in
- * src/SSAP3.Platform.Windows/HeadPoseStateWriter.cs.
+ * 4096-byte file). It must stay identical to SharedStateLayout in
+ * src/SSAP3.Core/Spatial/SharedStateLayout.cs.
  *
  * Coordinate system (right-handed):
  *   +X = listener's right, +Y = forward (towards the monitor), +Z = up.
@@ -60,6 +60,11 @@ enum class Renderer : std::int32_t
     Classic = 1,  // the parametric model of engine 2.5 (ITD, level, head-shadow low-pass)
 };
 
+// Bits of SharedStateV2::flags (engine 2.8.0; was reserved2[0], always 0
+// before). A record with any other bit set is rejected.
+constexpr std::uint32_t kStateFlagLevelMatch = 1u; // blind listening test: loudness-match Off and every renderer
+constexpr std::uint32_t kKnownStateFlags = kStateFlagLevelMatch;
+
 struct SharedStateV2
 {
     std::uint32_t magic;
@@ -72,14 +77,18 @@ struct SharedStateV2
     float yawDegrees;
     float pitchDegrees;
     float rollDegrees;
-    float reserved1;
+    // Engine 2.8.0 (was reserved1, always 0 before): 0 = bass not centred;
+    // otherwise the crossover in Hz (kMinBassCrossover..kMaxBassCrossover)
+    // below which both ears get the same, room-free direct-path bass.
+    float bassCrossoverHz;
     std::uint64_t writerTickMs;
     float speakerAzimuthDegrees;
     float speakerDistanceMeters;
     float roomMix;
     float intensity;
     float speakerElevationDegrees;
-    float reserved2[3];
+    std::uint32_t flags;
+    float reserved2[2];
 };
 
 static_assert(sizeof(long) == 4, "LONG must be 32-bit (Windows LLP64).");
@@ -89,9 +98,11 @@ static_assert(offsetof(SharedStateV2, trackingState) == 16);
 static_assert(offsetof(SharedStateV2, renderer) == 20);
 static_assert(offsetof(SharedStateV2, orientation) == 24);
 static_assert(offsetof(SharedStateV2, yawDegrees) == 40);
+static_assert(offsetof(SharedStateV2, bassCrossoverHz) == 52);
 static_assert(offsetof(SharedStateV2, writerTickMs) == 56);
 static_assert(offsetof(SharedStateV2, speakerAzimuthDegrees) == 64);
 static_assert(offsetof(SharedStateV2, speakerElevationDegrees) == 80);
+static_assert(offsetof(SharedStateV2, flags) == 84);
 static_assert(sizeof(SharedStateV2) == 96);
 
 // Accepted parameter ranges. Out-of-range records are rejected as a whole.
@@ -101,4 +112,6 @@ constexpr float kMinSpeakerDistance = 0.3f;
 constexpr float kMaxSpeakerDistance = 5.0f;
 constexpr float kMinSpeakerElevation = -30.0f;
 constexpr float kMaxSpeakerElevation = 30.0f;
+constexpr float kMinBassCrossover = 60.0f; // 0 is also accepted: bass not centred
+constexpr float kMaxBassCrossover = 160.0f;
 } // namespace ssap3

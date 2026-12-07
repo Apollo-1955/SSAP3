@@ -305,12 +305,20 @@ public partial class MainWindow : Window
 
     private void RenderSpatial(ServiceSnapshot snapshot, bool controlsReady)
     {
-        SpatialFixedRadio.IsEnabled = snapshot.SpatialEngineInstalled;
-        SpatialTrackedRadio.IsEnabled = snapshot.SpatialEngineInstalled;
+        // During a blind listening test the variant must stay hidden, so the
+        // mode controls are locked and nothing here says what is playing.
+        SpatialOffRadio.IsEnabled = !snapshot.ListeningTestActive;
+        SpatialFixedRadio.IsEnabled = snapshot.SpatialEngineInstalled && !snapshot.ListeningTestActive;
+        SpatialTrackedRadio.IsEnabled = snapshot.SpatialEngineInstalled && !snapshot.ListeningTestActive;
         if (!snapshot.SpatialEngineInstalled)
         {
             SpatialStatusText.Text = "The system-wide engine is not installed. Enable it in SSAP3 Setup (opt-in).";
             MotionBadge.Text = "OFF";
+        }
+        else if (snapshot.ListeningTestActive)
+        {
+            SpatialStatusText.Text = "Blind listening test running (Settings > Listening test). Your saved mode returns when it ends.";
+            MotionBadge.Text = "TEST";
         }
         else
         {

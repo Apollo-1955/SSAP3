@@ -18,6 +18,20 @@
 //
 // The classic renderer (engine 2.5's parametric model) is kept as a choice;
 // the shared record selects one, and a change crossfades over one block.
+//
+// Centred bass (engine 2.8.0): below a crossover (60-160 Hz, fourth-order
+// Linkwitz-Riley, whose low and high halves sum to an all-pass), both ears
+// get the same signal: the mid of the direct path, without the room. Bass
+// carries almost no direction cue, so this keeps the kick and 808 centred and
+// dry without changing the stage above the crossover. The direct path's own
+// bass is used (not the input), so level and timing match at the crossover
+// by construction. A switch fades over 25 ms.
+//
+// Level match (engine 2.8.0, for the app's blind listening test): the engine
+// measures, on the music being played, the K-weighted loudness (ITU-R
+// BS.1770 weighting, gated against silence) of Off and of every renderer with
+// and without centred bass, all in parallel, and attenuates whichever is
+// playing to the quietest. It only ever turns down, so it cannot clip.
 
 // Also passed on the command line; repeated so every build of this file is safe
 // from the windows.h min/max macros.
@@ -85,6 +99,15 @@ constexpr float kHrirTrim = 0.35f;
 constexpr float kClassicTrim = 0.65f;
 constexpr int kMaxStageEq = 8;
 static_assert(hrir::kStageEqCount <= kMaxStageEq, "Too many stage EQ biquads.");
+// Centred bass: crossover used until the record asks for another one.
+constexpr float kDefaultBassCrossover = 120.0f;
+// Level match: loudness is averaged over about this long (a running mean
+// until then), on blocks whose input is above the silence gate.
+constexpr double kLevelMatchSeconds = 3.0;
+constexpr double kLevelMatchGate = 1.0e-8; // K-weighted mean square, about -80 dB
+constexpr float kLevelGainTau = 0.03f;
+constexpr int kLevelVariants = 5; // Off, measured, measured + centred bass, classic, classic + centred bass
+constexpr int kRendererCount = 2;
 
 // Compile-time checks of the generated table: the lookup below relies on
 // these properties, so a malformed table fails the build instead of reading
@@ -234,7 +257,88 @@ struct ValidatedState
     bool trackedPoseUsable = false;
     Quaternion orientation{};
     StageSettings stage{};
+    float bassCrossover = 0.0f; // 0 = bass not centred
+    bool levelMatch = false;
 };
+
+using BiquadState = std::array<double, 2>; // transposed direct form II: z1, z2
+
+// One biquad step, transposed direct form II in double precision (the
+// crossover and the loudness high-pass sit far below the sample rate).
+double RunBiquad(const Biquad& filter, BiquadState& z, double input)
+{
+    const double output = filter.b0 * input + z[0];
+    z[0] = filter.b1 * input - filter.a1 * output + z[1];
+    z[1] = filter.b2 * input - filter.a2 * output;
+    return output;
+}
+
+// Two identical sections in series (a Linkwitz-Riley half from a Butterworth biquad).
+double RunTwice(const Biquad& filter, std::array<BiquadState, 2>& z, double input)
+{
+    return RunBiquad(filter, z[1], RunBiquad(filter, z[0], input));
+}
+
+enum class BiquadKind
+{
+    LowPass,
+    HighPass,
+    HighShelf,
+};
+
+// RBJ audio-EQ-cookbook designs, normalised so a0 = 1. The frequency is
+// clamped below 0.45 x the rate so that low device rates stay stable.
+Biquad DesignBiquad(BiquadKind kind, double frequency, double q, double gainDb, double rate)
+{
+    const double w0 = 2.0 * kPiDouble * std::clamp(frequency, 1.0, 0.45 * rate) / rate;
+    const double cosine = std::cos(w0);
+    const double alpha = std::sin(w0) / (2.0 * q);
+    double b0 = 1.0;
+    double b1 = 0.0;
+    double b2 = 0.0;
+    double a0 = 1.0;
+    double a1 = 0.0;
+    double a2 = 0.0;
+    switch (kind)
+    {
+    case BiquadKind::LowPass:
+        b0 = (1.0 - cosine) / 2.0;
+        b1 = 1.0 - cosine;
+        b2 = (1.0 - cosine) / 2.0;
+        a0 = 1.0 + alpha;
+        a1 = -2.0 * cosine;
+        a2 = 1.0 - alpha;
+        break;
+    case BiquadKind::HighPass:
+        b0 = (1.0 + cosine) / 2.0;
+        b1 = -(1.0 + cosine);
+        b2 = (1.0 + cosine) / 2.0;
+        a0 = 1.0 + alpha;
+        a1 = -2.0 * cosine;
+        a2 = 1.0 - alpha;
+        break;
+    case BiquadKind::HighShelf:
+    {
+        const double a = std::pow(10.0, gainDb / 40.0);
+        const double root = 2.0 * std::sqrt(a) * alpha;
+        b0 = a * ((a + 1.0) + (a - 1.0) * cosine + root);
+        b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosine);
+        b2 = a * ((a + 1.0) + (a - 1.0) * cosine - root);
+        a0 = (a + 1.0) - (a - 1.0) * cosine + root;
+        a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosine);
+        a2 = (a + 1.0) - (a - 1.0) * cosine - root;
+        break;
+    }
+    }
+
+    Biquad biquad{};
+    biquad.b0 = b0 / a0;
+    biquad.b1 = b1 / a0;
+    biquad.b2 = b2 / a0;
+    biquad.a1 = a1 / a0;
+    biquad.a2 = a2 / a0;
+    return biquad;
+}
 
 // Flush denormals for the duration of one render call and restore the host's
 // floating-point control state afterwards, so other effects in the same
@@ -470,13 +574,18 @@ bool Ssap3ValidateState(const ssap3::SharedStateV2& snapshot, ValidatedState& re
         !InRange(snapshot.speakerDistanceMeters, ssap3::kMinSpeakerDistance, ssap3::kMaxSpeakerDistance) ||
         !InRange(snapshot.speakerElevationDegrees, ssap3::kMinSpeakerElevation, ssap3::kMaxSpeakerElevation) ||
         !InRange(snapshot.roomMix, 0.0f, 1.0f) ||
-        !InRange(snapshot.intensity, 0.0f, 1.0f))
+        !InRange(snapshot.intensity, 0.0f, 1.0f) ||
+        !(snapshot.bassCrossoverHz == 0.0f ||
+          InRange(snapshot.bassCrossoverHz, ssap3::kMinBassCrossover, ssap3::kMaxBassCrossover)) ||
+        (snapshot.flags & ~ssap3::kKnownStateFlags) != 0)
     {
         return false;
     }
 
     result.mode = static_cast<ssap3::SpatialMode>(snapshot.mode);
     result.renderer = static_cast<ssap3::Renderer>(snapshot.renderer);
+    result.bassCrossover = snapshot.bassCrossoverHz;
+    result.levelMatch = (snapshot.flags & ssap3::kStateFlagLevelMatch) != 0;
     result.stage.speakerAzimuth = snapshot.speakerAzimuthDegrees;
     result.stage.speakerDistance = snapshot.speakerDistanceMeters;
     result.stage.speakerElevation = snapshot.speakerElevationDegrees;
@@ -542,7 +651,7 @@ public:
         effect_.ioRatio = 1.0f;
         effect_.object = this;
         effect_.uniqueId = kSsap3UniqueId;
-        effect_.version = 0x00020700;
+        effect_.version = 0x00020800;
         effect_.processReplacing = ProcessReplacing;
         ResetDsp();
     }
@@ -614,7 +723,7 @@ private:
             CopyText(pointer, "SSAP3 contributors", 64);
             return 1;
         case effGetVendorVersion:
-            return 20700;
+            return 20800;
         case effCanDo:
             if (pointer == nullptr)
             {
@@ -675,7 +784,14 @@ private:
 
         const bool active = state.mode != ssap3::SpatialMode::Off;
         const float targetMix = active ? state.stage.intensity : 0.0f;
-        if (mix_ <= 0.0f && targetMix <= 0.0f)
+        if (!state.levelMatch && levelMatchActive_)
+        {
+            ResetLevelMatch();
+        }
+
+        // In a level-matched listening test Off is never bypassed: every
+        // variant keeps running so its loudness stays known.
+        if (mix_ <= 0.0f && targetMix <= 0.0f && !state.levelMatch && levelGain_ == 1.0)
         {
             // Fully bypassed: bit-exact pass-through. The delay lines keep
             // running so that a later fade-in starts from recent audio.
@@ -698,6 +814,46 @@ private:
             ResetRenderState();
             wasBypassed_ = false;
         }
+
+        if (state.levelMatch && !levelMatchActive_)
+        {
+            ResetLevelMatch();
+            levelMatchActive_ = true;
+        }
+
+        if (state.bassCrossover > 0.0f && state.bassCrossover != crossover_)
+        {
+            ConfigureCrossover(state.bassCrossover);
+        }
+
+        const float targetBass = state.bassCrossover > 0.0f ? 1.0f : 0.0f;
+        if (!bassPrimed_)
+        {
+            bassBlend_ = targetBass;
+            bassPrimed_ = true;
+        }
+
+        // Level match: turn the playing variant down to the quietest one.
+        double levelTarget = 1.0;
+        if (state.levelMatch)
+        {
+            const int playing = targetMix <= 0.0f
+                ? 0
+                : 1 + (state.renderer == ssap3::Renderer::Classic ? 2 : 0) + (targetBass > 0.0f ? 1 : 0);
+            double quietest = levelEnergy_[0];
+            for (const double energy : levelEnergy_)
+            {
+                quietest = std::min(quietest, energy);
+            }
+            if (quietest > 0.0 && levelEnergy_[playing] > 0.0)
+            {
+                levelTarget = std::clamp(std::sqrt(quietest / levelEnergy_[playing]), 0.0, 1.0);
+            }
+        }
+        // Double precision, so the glide back to exactly 1 (and to the
+        // bit-exact bypass) cannot stall a few float steps short of it.
+        const double levelAlpha = 1.0 - std::exp(-1.0 / (static_cast<double>(kLevelGainTau) * static_cast<double>(sampleRate_)));
+        std::array<double, kLevelVariants> blockEnergy{};
 
         const float blockSeconds = static_cast<float>(frameCount) / sampleRate_;
         const Quaternion targetOrientation =
@@ -791,19 +947,54 @@ private:
                 (leftToLeft * left.gainLeft + rightToLeft * right.gainLeft) * kClassicTrim,
                 (leftToRight * left.gainRight + rightToRight * right.gainRight) * kClassicTrim};
 
-            const std::array<float, 2>& to = targetRenderer == ssap3::Renderer::Classic ? classic : measured;
-            const std::array<float, 2>& from = fromRenderer == ssap3::Renderer::Classic ? classic : measured;
-            std::array<float, 2> direct = to;
-            if (rendererFade)
-            {
-                direct[0] = from[0] + (to[0] - from[0]) * progress;
-                direct[1] = from[1] + (to[1] - from[1]) * progress;
-            }
-
             const auto early = CalculateEarlyReflections();
             const auto late = ProcessRoom(0.5f * (delayLeft_[writeIndex_] + delayRight_[writeIndex_]));
-            const float wetLeft = direct[0] * distanceGain + early[0] * earlyMix + late[0] * lateMix;
-            const float wetRight = direct[1] * distanceGain + early[1] * earlyMix + late[1] * lateMix;
+            const std::array<float, 2> room{
+                early[0] * earlyMix + late[0] * lateMix,
+                early[1] * earlyMix + late[1] * lateMix};
+
+            // Each renderer's full output, and the same with centred bass:
+            // above the crossover the full output, below it the mid of the
+            // direct path (no room). Both always run, so switching either
+            // the renderer or the bass never starts a filter cold.
+            std::array<std::array<float, 2>, kRendererCount> plain{};
+            std::array<std::array<float, 2>, kRendererCount> centred{};
+            for (int renderer = 0; renderer < kRendererCount; ++renderer)
+            {
+                const std::array<float, 2>& direct = renderer == 0 ? measured : classic;
+                const double bass = RunTwice(crossoverLow_, bassLowState_[renderer],
+                    0.5 * (static_cast<double>(direct[0]) + static_cast<double>(direct[1])) * distanceGain);
+                for (int ear = 0; ear < 2; ++ear)
+                {
+                    plain[renderer][ear] = direct[ear] * distanceGain + room[ear];
+                    centred[renderer][ear] = static_cast<float>(
+                        RunTwice(crossoverHigh_, bassHighState_[renderer][ear], plain[renderer][ear]) + bass);
+                }
+            }
+
+            if (bassBlend_ < targetBass)
+            {
+                bassBlend_ = std::min(targetBass, bassBlend_ + mixStep);
+            }
+            else if (bassBlend_ > targetBass)
+            {
+                bassBlend_ = std::max(targetBass, bassBlend_ - mixStep);
+            }
+
+            const auto wetFor = [&plain, &centred, this](ssap3::Renderer renderer, int ear)
+            {
+                const int index = renderer == ssap3::Renderer::Classic ? 1 : 0;
+                return plain[index][ear] + (centred[index][ear] - plain[index][ear]) * bassBlend_;
+            };
+            float wetLeft = wetFor(targetRenderer, 0);
+            float wetRight = wetFor(targetRenderer, 1);
+            if (rendererFade)
+            {
+                const float fromLeft = wetFor(fromRenderer, 0);
+                const float fromRight = wetFor(fromRenderer, 1);
+                wetLeft = fromLeft + (wetLeft - fromLeft) * progress;
+                wetRight = fromRight + (wetRight - fromRight) * progress;
+            }
 
             if (mix_ < targetMix)
             {
@@ -816,9 +1007,58 @@ private:
 
             const float dryLeft = Sanitize(inputLeft);
             const float dryRight = Sanitize(inputRight);
-            outputs[0][frame] = Limit(dryLeft + (wetLeft - dryLeft) * mix_);
-            outputs[1][frame] = Limit(dryRight + (wetRight - dryRight) * mix_);
+            if (state.levelMatch)
+            {
+                // K-weighted energy of every variant as it would sound at
+                // the current intensity, summed over both channels.
+                const float strength = state.stage.intensity;
+                const std::array<float, 2> dry{dryLeft, dryRight};
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    const float d = dry[static_cast<std::size_t>(channel)];
+                    const std::array<float, kLevelVariants> variant{
+                        d,
+                        d + (plain[0][channel] - d) * strength,
+                        d + (centred[0][channel] - d) * strength,
+                        d + (plain[1][channel] - d) * strength,
+                        d + (centred[1][channel] - d) * strength};
+                    for (int index = 0; index < kLevelVariants; ++index)
+                    {
+                        auto& z = loudnessState_[index][channel];
+                        const double weighted = RunBiquad(loudnessHighPass_, z[1],
+                            RunBiquad(loudnessShelf_, z[0], static_cast<double>(variant[static_cast<std::size_t>(index)])));
+                        blockEnergy[static_cast<std::size_t>(index)] += weighted * weighted;
+                    }
+                }
+            }
+
+            levelGain_ += levelAlpha * (levelTarget - levelGain_);
+            if (std::abs(levelGain_ - levelTarget) < 1.0e-6)
+            {
+                levelGain_ = levelTarget;
+            }
+
+            const float gain = static_cast<float>(levelGain_);
+            outputs[0][frame] = Limit((dryLeft + (wetLeft - dryLeft) * mix_) * gain);
+            outputs[1][frame] = Limit((dryRight + (wetRight - dryRight) * mix_) * gain);
             writeIndex_ = (writeIndex_ + 1) & kDelayMask;
+        }
+
+        // Running mean, then an exponential average over kLevelMatchSeconds,
+        // of the blocks whose input is above the silence gate.
+        if (state.levelMatch)
+        {
+            const double frames = static_cast<double>(frameCount);
+            if (blockEnergy[0] / frames > kLevelMatchGate)
+            {
+                const double seconds = static_cast<double>(blockSeconds);
+                levelSeconds_ += seconds;
+                const double weight = seconds / std::max(seconds, std::min(kLevelMatchSeconds, levelSeconds_));
+                for (std::size_t index = 0; index < levelEnergy_.size(); ++index)
+                {
+                    levelEnergy_[index] += weight * (blockEnergy[index] / frames - levelEnergy_[index]);
+                }
+            }
         }
 
         leftParameters_ = leftTarget;
@@ -828,6 +1068,45 @@ private:
         {
             ResetFilterState();
         }
+    }
+
+    // Centred bass: fourth-order Linkwitz-Riley halves (each two identical
+    // Butterworth sections), so low + high sums to an all-pass. Changing the
+    // frequency keeps the filter memory; the step is far below audibility
+    // at bass frequencies.
+    void ConfigureCrossover(float frequency)
+    {
+        crossover_ = frequency;
+        const double rate = static_cast<double>(sampleRate_);
+        crossoverLow_ = DesignBiquad(BiquadKind::LowPass, static_cast<double>(frequency), 0.70710678118654752, 0.0, rate);
+        crossoverHigh_ = DesignBiquad(BiquadKind::HighPass, static_cast<double>(frequency), 0.70710678118654752, 0.0, rate);
+    }
+
+    // ITU-R BS.1770 K-weighting (pre-filter shelf and RLB high-pass), as RBJ
+    // designs with the parameters that reproduce the standard's 48 kHz
+    // coefficients, so every device rate gets the same curve.
+    void ConfigureLoudnessWeighting()
+    {
+        const double rate = static_cast<double>(sampleRate_);
+        loudnessShelf_ = DesignBiquad(BiquadKind::HighShelf, 1681.974450955533, 0.7071752369554196, 3.999843853973347, rate);
+        loudnessHighPass_ = DesignBiquad(BiquadKind::HighPass, 38.13547087602444, 0.5003270373238773, 0.0, rate);
+    }
+
+    void ResetLevelMatch()
+    {
+        for (auto& variant : loudnessState_)
+        {
+            for (auto& channel : variant)
+            {
+                for (auto& z : channel)
+                {
+                    z.fill(0.0);
+                }
+            }
+        }
+        levelEnergy_.fill(0.0);
+        levelSeconds_ = 0.0;
+        levelMatchActive_ = false;
     }
 
     // Stage timbre correction: the fitted biquads in transposed direct form II
@@ -1246,7 +1525,26 @@ private:
         for (const float value : earlyRoomLowPass_) finite = finite && IsFinite(value);
         for (const float value : earlyRoomBass_) finite = finite && IsFinite(value);
         for (const float value : roomDamping_) finite = finite && IsFinite(value);
-        return finite;
+        for (const auto& renderer : bassLowState_)
+        {
+            for (const auto& z : renderer) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+        }
+        for (const auto& renderer : bassHighState_)
+        {
+            for (const auto& ear : renderer)
+            {
+                for (const auto& z : ear) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+            }
+        }
+        for (const auto& variant : loudnessState_)
+        {
+            for (const auto& channel : variant)
+            {
+                for (const auto& z : channel) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+            }
+        }
+        for (const double energy : levelEnergy_) finite = finite && std::isfinite(energy);
+        return finite && std::isfinite(levelGain_);
     }
 
     void ReadState(ValidatedState& result)
@@ -1372,6 +1670,22 @@ private:
         {
             line.fill(0.0f);
         }
+        for (auto& renderer : bassLowState_)
+        {
+            for (auto& z : renderer) z.fill(0.0);
+        }
+        for (auto& renderer : bassHighState_)
+        {
+            for (auto& ear : renderer)
+            {
+                for (auto& z : ear) z.fill(0.0);
+            }
+        }
+        ResetLevelMatch();
+        if (!std::isfinite(levelGain_))
+        {
+            levelGain_ = 1.0;
+        }
     }
 
     void ResetRenderState()
@@ -1381,11 +1695,15 @@ private:
         filtersPrimed_ = false;
         parametersPrimed_ = false;
         rendererPrimed_ = false;
+        bassPrimed_ = false;
     }
 
     void ResetDsp()
     {
         ConfigureResampler();
+        ConfigureCrossover(crossover_);
+        ConfigureLoudnessWeighting();
+        levelGain_ = 1.0;
         delayLeft_.fill(0.0f);
         delayRight_.fill(0.0f);
         ResetRenderState();
@@ -1438,6 +1756,22 @@ private:
     std::array<int, kRoomLineCount> roomIndex_{};
     std::array<int, kRoomLineCount> roomLength_{};
     float roomInputBass_ = 0.0f;
+    // Centred bass.
+    float crossover_ = kDefaultBassCrossover;
+    Biquad crossoverLow_{};
+    Biquad crossoverHigh_{};
+    std::array<std::array<BiquadState, 2>, kRendererCount> bassLowState_{};                 // [renderer][section]
+    std::array<std::array<std::array<BiquadState, 2>, 2>, kRendererCount> bassHighState_{}; // [renderer][ear][section]
+    float bassBlend_ = 0.0f;
+    bool bassPrimed_ = false;
+    // Level match.
+    Biquad loudnessShelf_{};
+    Biquad loudnessHighPass_{};
+    std::array<std::array<std::array<BiquadState, 2>, 2>, kLevelVariants> loudnessState_{}; // [variant][channel][stage]
+    std::array<double, kLevelVariants> levelEnergy_{};
+    double levelSeconds_ = 0.0;
+    bool levelMatchActive_ = false;
+    double levelGain_ = 1.0;
     float earlyLowPassAlpha_ = 0.0f;
     float earlyBassAlpha_ = 0.0f;
     float roomBassAlpha_ = 0.0f;

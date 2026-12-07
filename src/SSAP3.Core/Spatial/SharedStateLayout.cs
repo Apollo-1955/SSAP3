@@ -11,12 +11,18 @@ public enum SpatialEngineMode
     Tracked = 2,
 }
 
-/// <summary>Everything the SSAP3 Spatial Engine needs for one update.</summary>
+/// <summary>
+/// Everything the SSAP3 Spatial Engine needs for one update.
+/// <paramref name="LevelMatched"/> is set only during the blind listening test:
+/// the engine then keeps Off and every renderer running and turns whichever
+/// is playing down to the quietest (engine 2.8.0).
+/// </summary>
 public readonly record struct SpatialEngineState(
     SpatialEngineMode Mode,
     TrackingState Tracking,
     Quaternion Orientation,
-    SoundstageSettings Stage)
+    SoundstageSettings Stage,
+    bool LevelMatched = false)
 {
     public static SpatialEngineState Off { get; } =
         new(SpatialEngineMode.Off, TrackingState.None, Quaternion.Identity, SoundstageSettings.Default);
@@ -46,12 +52,21 @@ public static class SharedStateLayout
     public const int YawOffset = 40;
     public const int PitchOffset = 44;
     public const int RollOffset = 48;
+
+    /// <summary>Was reserved (always 0, which means bass is not centred). Engine 2.8.0.</summary>
+    public const int BassCrossoverOffset = 52;
     public const int WriterTickOffset = 56;
     public const int SpeakerAzimuthOffset = 64;
     public const int SpeakerDistanceOffset = 68;
     public const int RoomMixOffset = 72;
     public const int IntensityOffset = 76;
     public const int SpeakerElevationOffset = 80;
+
+    /// <summary>Was reserved (always 0). Engine 2.8.0; unknown bits make the engine reject the record.</summary>
+    public const int FlagsOffset = 84;
+
+    /// <summary>Flag bit: blind listening test, loudness-matched.</summary>
+    public const uint LevelMatchFlag = 1;
 
     /// <summary>
     /// Writes the payload (everything except the sequence word) into <paramref name="record"/>.
@@ -82,14 +97,15 @@ public static class SharedStateLayout
         BinaryPrimitives.WriteSingleLittleEndian(record[YawOffset..], yaw);
         BinaryPrimitives.WriteSingleLittleEndian(record[PitchOffset..], pitch);
         BinaryPrimitives.WriteSingleLittleEndian(record[RollOffset..], roll);
-        BinaryPrimitives.WriteSingleLittleEndian(record[52..], 0f);
+        BinaryPrimitives.WriteSingleLittleEndian(record[BassCrossoverOffset..], stage.EngineBassCrossoverHz);
         BinaryPrimitives.WriteUInt64LittleEndian(record[WriterTickOffset..], writerTickMs);
         BinaryPrimitives.WriteSingleLittleEndian(record[SpeakerAzimuthOffset..], stage.SpeakerAzimuthDegrees);
         BinaryPrimitives.WriteSingleLittleEndian(record[SpeakerDistanceOffset..], stage.SpeakerDistanceMeters);
         BinaryPrimitives.WriteSingleLittleEndian(record[RoomMixOffset..], stage.RoomMix);
         BinaryPrimitives.WriteSingleLittleEndian(record[IntensityOffset..], stage.Intensity);
         BinaryPrimitives.WriteSingleLittleEndian(record[SpeakerElevationOffset..], stage.SpeakerElevationDegrees);
-        record[84..RecordSize].Clear();
+        BinaryPrimitives.WriteUInt32LittleEndian(record[FlagsOffset..], state.LevelMatched ? LevelMatchFlag : 0u);
+        record[(FlagsOffset + 4)..RecordSize].Clear();
     }
 
     /// <summary>Reads a record back (used by diagnostics and tests). Returns false when it is not a valid v2 record.</summary>
@@ -112,6 +128,15 @@ public static class SharedStateLayout
             return false;
         }
 
+        // The engine's rules: 0 or 60-160 Hz, and no unknown flag bits.
+        var crossover = BinaryPrimitives.ReadSingleLittleEndian(record[BassCrossoverOffset..]);
+        var flags = BinaryPrimitives.ReadUInt32LittleEndian(record[FlagsOffset..]);
+        if (!(crossover == 0f || crossover is >= SoundstageSettings.MinBassCrossover and <= SoundstageSettings.MaxBassCrossover) ||
+            (flags & ~LevelMatchFlag) != 0)
+        {
+            return false;
+        }
+
         var orientation = new Quaternion(
             BinaryPrimitives.ReadSingleLittleEndian(record[(OrientationOffset + 4)..]),
             BinaryPrimitives.ReadSingleLittleEndian(record[(OrientationOffset + 8)..]),
@@ -125,9 +150,11 @@ public static class SharedStateLayout
             Intensity = BinaryPrimitives.ReadSingleLittleEndian(record[IntensityOffset..]),
             SpeakerElevationDegrees = BinaryPrimitives.ReadSingleLittleEndian(record[SpeakerElevationOffset..]),
             Renderer = renderer,
+            KeepBassCentred = crossover > 0f,
+            BassCrossoverHz = crossover > 0f ? crossover : SoundstageSettings.DefaultBassCrossover,
         };
         writerTickMs = BinaryPrimitives.ReadUInt64LittleEndian(record[WriterTickOffset..]);
-        state = new SpatialEngineState(mode, tracking, orientation, stage);
+        state = new SpatialEngineState(mode, tracking, orientation, stage, (flags & LevelMatchFlag) != 0);
         return true;
     }
 }

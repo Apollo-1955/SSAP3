@@ -40,7 +40,8 @@ internal sealed record ServiceSnapshot(
     bool DecoderVerified,
     MotionSourceHealth Source,
     TrackingStatus Tracking,
-    Vector3? SavedCalibration);
+    Vector3? SavedCalibration,
+    bool ListeningTestActive = false);
 
 /// <summary>
 /// SSAP3 Motion and control orchestration. One dedicated thread owns the
@@ -84,6 +85,7 @@ internal sealed class AirPodsService : IDisposable
     private BluetoothRadioState _radio = BluetoothRadioState.Unknown;
     private SpatialEngineMode _spatialMode;
     private SoundstageSettings _stage;
+    private SpatialEngineState? _listeningTestState;
     private bool _headTrackingEnabled = true;
     private bool _motionRequested;
     private TimeSpan _lastLinkPoll = TimeSpan.Zero;
@@ -126,6 +128,13 @@ internal sealed class AirPodsService : IDisposable
     public void SetSpatialMode(SpatialEngineMode mode) => Enqueue(_ => _spatialMode = mode);
 
     public void SetSoundstage(SoundstageSettings stage) => Enqueue(_ => _stage = stage.Sanitized());
+
+    /// <summary>
+    /// While a blind listening test runs, the engine plays the test's variant
+    /// instead of the saved mode and soundstage; null ends the test and
+    /// restores them. The saved settings are never changed by the test.
+    /// </summary>
+    public void SetListeningTestState(SpatialEngineState? state) => Enqueue(_ => _listeningTestState = state);
 
     public void SetHeadTrackingEnabled(bool enabled) => Enqueue(_ => _headTrackingEnabled = enabled);
 
@@ -559,6 +568,12 @@ internal sealed class AirPodsService : IDisposable
         }
 
         _lastStateWrite = now;
+        if (_listeningTestState is { } test)
+        {
+            _stateWriter.Write(test);
+            return;
+        }
+
         var pose = _estimator.GetPose(now);
         var tracking = _spatialMode == SpatialEngineMode.Tracked && _motionRequested ? pose.State : TrackingState.None;
         var orientation = tracking == TrackingState.None ? Quaternion.Identity : pose.Orientation;
@@ -604,7 +619,8 @@ internal sealed class AirPodsService : IDisposable
             DecoderVerified: false,
             health,
             TrackingStatusEvaluator.Evaluate(_spatialMode, _headTrackingEnabled, _motionRequested ? health : null, pose),
-            _savedCalibration);
+            _savedCalibration,
+            _listeningTestState is not null);
         _ui.Post(_ => Updated?.Invoke(this, snapshot), null);
     }
 
