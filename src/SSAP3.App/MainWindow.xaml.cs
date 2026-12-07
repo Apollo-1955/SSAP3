@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly WindowsSpatialAudioController _windowsSpatial = new();
     private readonly AdvertisementFilter _advertisementFilter = new();
     private readonly AdvertisementSenderLock _advertisementLock = new();
+    private readonly CaseBatterySaveGate _caseBatterySaveGate = new();
     private readonly AirPodsService _service;
     private readonly WinForms.NotifyIcon _trayIcon;
 
@@ -616,12 +617,19 @@ public partial class MainWindow : Window
 
     private void UpdateCaseBattery(int? level, bool charging)
     {
-        if (level is not null)
+        if (level is { } liveLevel)
         {
-            _settings.LastCaseBattery = level;
+            var now = DateTimeOffset.UtcNow;
+            _settings.LastCaseBattery = liveLevel;
             _settings.LastCaseCharging = charging;
-            _settings.LastCaseBatteryObservedAt = DateTimeOffset.UtcNow;
-            SetBattery(CaseBatteryText, level, charging);
+            _settings.LastCaseBatteryObservedAt = now;
+            if (_caseBatterySaveGate.ShouldSave(liveLevel, charging, now))
+            {
+                // Saved now, not only on a clean exit, so a crash or a reinstall keeps it.
+                _settings.Save();
+            }
+
+            SetBattery(CaseBatteryText, liveLevel, charging);
             CaseBatteryText.ToolTip = "Live case battery";
             return;
         }

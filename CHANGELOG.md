@@ -2,6 +2,14 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **The case battery is saved as soon as it changes.** The case reports
+  only while its lid is open, and SSAP3 shows the last reading as "NN%*"
+  after that. That reading was saved only when SSAP3 exited cleanly. A
+  crash, the process being ended, or a reinstall lost it, because the
+  installer force-stops SSAP3, and the panel then showed an older value.
+  `CaseBatterySaveGate` saves a live reading when its level or charging
+  state changes. An unchanged reading is saved at most every 5 minutes, to
+  keep its "last seen" time current. 8 new tests (232).
 - **Renamed AirPods are recognised** (S-12 second follow-up). SSAP3 found
   paired AirPods only by "AirPods" in the Windows device name. A renamed
   pair showed "Not paired", and the battery filter then had no model, so
