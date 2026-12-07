@@ -12,7 +12,9 @@ public enum AdvertisementVerdict
 /// paired AirPods (SECURITY_AUDIT.md, S-12). Without an identity resolving key,
 /// advertisements cannot be cryptographically tied to a device, so SSAP3:
 /// <list type="bullet">
-/// <item>requires the model to match the paired device's product ID when it is known;</item>
+/// <item>requires the model to match the paired device's product ID when it is known, and otherwise
+/// to be a known AirPods model: other Apple devices also send type-0x07 messages, and their bytes
+/// would be shown as battery levels (seen 2026-12-06 as "Nearby Unknown (5D17)");</item>
 /// <item>requires a strong signal (the user's own AirPods are within arm's reach);</item>
 /// <item>exposes <see cref="AirPodsAdvertisementStatus.IsIdentityResolved"/> so the UI can say "nearby" rather than "yours".</item>
 /// </list>
@@ -33,7 +35,10 @@ public sealed class AdvertisementFilter
     public AdvertisementVerdict Evaluate(AirPodsAdvertisementStatus status, short rssi)
     {
         ArgumentNullException.ThrowIfNull(status);
-        if (PairedModelId is { } expected && status.ModelId != expected)
+        var modelMatches = PairedModelId is { } expected
+            ? status.ModelId == expected
+            : AirPodsAdvertisementParser.IsKnownModel(status.ModelId);
+        if (!modelMatches)
         {
             return AdvertisementVerdict.RejectedModel;
         }

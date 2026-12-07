@@ -2,6 +2,20 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Renamed AirPods are recognised** (S-12 second follow-up). SSAP3 found
+  paired AirPods only by "AirPods" in the Windows device name. A renamed
+  pair showed "Not paired", and the battery filter then had no model, so
+  it accepted messages from every Apple device nearby.
+  `AirPodsDeviceIdentity` also accepts the Apple product ID that Windows
+  records for the pair (vendor `0x004C`, e.g. `0x2027` for AirPods Pro 3).
+  The app's finder and the diagnostics repair tool both use it.
+  - With no paired model, the filter accepts only known AirPods models.
+  - The sender lock takes only a sender heard at least 3 times, because some
+    devices use a new address for almost every message.
+  - On the user's PC the finder now finds the pair, by product ID
+    `0x2027`. In two 30 s captures, the old rules changed the display 58
+    and 85 times; the new rules changed it 0 times.
+  - 15 new tests (224).
 - **Steady Bluetooth LE battery display** (S-12 follow-up). Other people's
   AirPods Pro 3 nearby could pass the model and RSSI filter, and the window
   showed whichever advertisement arrived last. A 30 s capture on the user's

@@ -84,6 +84,22 @@ no capture data is in the repository.
   encryption key. They were not compared with the levels the AirPods
   themselves report.
 
+After the user reinstalled the app with the lock, its panel still changed
+7 times in 40 s ("Nearby Unknown (5D17)" and similar), and it showed
+**"Not paired"**:
+
+- The user's AirPods have a custom Windows name without "AirPods". SSAP3
+  found AirPods only by name, so it found none, and its filter had no model
+  to match. So the 3 senders above were a best case: the app was accepting
+  every type-0x07 message.
+- Windows does record the pair's Apple product ID `0x2027` (checked with
+  flags only; the name was never recorded). SSAP3 now uses that ID as well,
+  and its finder reports the pair as connected with product ID `0x2027`.
+- A second 30 s capture (14 senders, 2 of them AirPods Pro 3) was replayed
+  through the old rules (85 display changes) and the new rules (0 changes,
+  AirPods Pro 3 L 70 / R 70). Replaying the first capture: 58 changes
+  before, 0 after.
+
 ## Feature matrix for AirPods Pro 3
 
 | Feature | Mechanism | Needs SSAP3 driver | Protocol source | Pro 3 status |

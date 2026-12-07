@@ -15,23 +15,27 @@ public static partial class WindowsBluetoothIdentity
     {
         productId = 0;
         var compact = address.Replace(":", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
-        if (compact.Length != 12)
-        {
-            return false;
-        }
+        return compact.Length == 12 && GetAppleProductIds().TryGetValue(compact, out productId);
+    }
 
+    /// <summary>
+    /// Apple product IDs of every paired Apple device Windows has a Bluetooth service
+    /// node for, keyed by the 12-digit upper-case hexadecimal address (no separators).
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> GetAppleProductIds()
+    {
+        var productIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var instanceId in EnumerateBthEnumInstanceIds())
         {
             var match = AppleServiceInstance().Match(instanceId);
             if (match.Success &&
-                string.Equals(match.Groups["address"].Value, compact, StringComparison.OrdinalIgnoreCase) &&
-                int.TryParse(match.Groups["pid"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out productId))
+                int.TryParse(match.Groups["pid"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var productId))
             {
-                return true;
+                productIds.TryAdd(match.Groups["address"].Value.ToUpperInvariant(), productId);
             }
         }
 
-        return false;
+        return productIds;
     }
 
     private static List<string> EnumerateBthEnumInstanceIds()

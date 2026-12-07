@@ -16,6 +16,9 @@ public class AdvertisementSenderLockTests
 
         Assert.False(senderLock.Offer(Status(Neighbour, 70), -66, At(0)));
         Assert.False(senderLock.Offer(Status(Own, 80), -48, At(1)));
+        Assert.False(senderLock.Offer(Status(Neighbour, 70), -65, At(1.5)));
+        Assert.False(senderLock.Offer(Status(Own, 80), -49, At(2)));
+        Assert.False(senderLock.Offer(Status(Neighbour, 70), -66, At(2.5)));
         Assert.Null(senderLock.LockedAddress);
 
         Assert.True(senderLock.Offer(Status(Own, 80), -50, At(3.2)));
@@ -55,6 +58,8 @@ public class AdvertisementSenderLockTests
         var senderLock = new AdvertisementSenderLock();
         senderLock.Offer(Status(Own, 80), -50, At(0));
         senderLock.Offer(Status(Neighbour, 70), -64, At(0.5));
+        senderLock.Offer(Status(Own, 80), -50, At(1));
+        senderLock.Offer(Status(Own, 80), -50, At(2));
         Assert.True(senderLock.Offer(Status(Own, 80), -50, At(3)));
 
         // The user's AirPods change their random address at t = 10 s.
@@ -83,7 +88,11 @@ public class AdvertisementSenderLockTests
     public void Takes_over_only_when_another_sender_stays_clearly_stronger()
     {
         var senderLock = new AdvertisementSenderLock();
-        Assert.False(senderLock.Offer(Status(Neighbour, 70), -66, At(0)));
+        for (var second = 0; second <= 2; second++)
+        {
+            Assert.False(senderLock.Offer(Status(Neighbour, 70), -66, At(second)));
+        }
+
         Assert.True(senderLock.Offer(Status(Neighbour, 70), -66, At(3)));
 
         // A strong 3 s burst from another sender (t = 4..6 s) does not move the lock; a sender
@@ -128,7 +137,7 @@ public class AdvertisementSenderLockTests
     [Fact]
     public void Reset_forgets_every_sender()
     {
-        var senderLock = new AdvertisementSenderLock(acquireWindow: TimeSpan.Zero);
+        var senderLock = new AdvertisementSenderLock(acquireWindow: TimeSpan.Zero, minimumSightings: 1);
         Assert.True(senderLock.Offer(Status(Own, 80), -50, At(0)));
         senderLock.Offer(Status(Neighbour, 70), -60, At(1));
         Assert.Equal(1, senderLock.IgnoredSenderCount);
@@ -149,7 +158,41 @@ public class AdvertisementSenderLockTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new AdvertisementSenderLock(switchMarginDb: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AdvertisementSenderLock(switchMarginDb: double.NaN));
         Assert.Throws<ArgumentOutOfRangeException>(() => new AdvertisementSenderLock(switchHold: TimeSpan.FromSeconds(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AdvertisementSenderLock(minimumSightings: 0));
     }
+
+    [Fact]
+    public void Senders_that_change_address_every_message_never_take_the_lock()
+    {
+        // Some nearby devices send each message from a new address (seen 2026-12-06).
+        var senderLock = new AdvertisementSenderLock();
+        for (var index = 0; index < 40; index++)
+        {
+            Assert.False(senderLock.Offer(Status(Transient(index), 50), -35, At(index * 0.5)));
+        }
+
+        Assert.Null(senderLock.LockedAddress);
+        Assert.Equal(0, senderLock.IgnoredSenderCount);
+
+        // The user's pair, heard about once a second, still takes the lock within 3 messages.
+        var firstShownAt = (int?)null;
+        for (var second = 20; second <= 25; second++)
+        {
+            if (senderLock.Offer(Status(Own, 80), -55, At(second)) && firstShownAt is null)
+            {
+                firstShownAt = second;
+            }
+
+            Assert.False(senderLock.Offer(Status(Transient(100 + second), 50), -35, At(second + 0.5)));
+        }
+
+        Assert.Equal(22, firstShownAt);
+        Assert.Equal(Own, senderLock.LockedAddress);
+    }
+
+    private static string Transient(int index) =>
+        "02:00:00:00:" + (index / 256).ToString("X2", System.Globalization.CultureInfo.InvariantCulture) + ":" +
+        (index % 256).ToString("X2", System.Globalization.CultureInfo.InvariantCulture);
 
     private static DateTimeOffset At(double seconds) => Start.AddSeconds(seconds);
 

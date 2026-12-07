@@ -42,13 +42,14 @@ public static class WindowsAirPodsServiceManager
         }
 
         var candidates = new List<AirPodsControlRepairResult>();
+        var appleProductIds = WindowsBluetoothIdentity.GetAppleProductIds();
         try
         {
             do
             {
                 try
                 {
-                    candidates.AddRange(RepairOnRadio(radio, forceRebind));
+                    candidates.AddRange(RepairOnRadio(radio, forceRebind, appleProductIds));
                 }
                 finally
                 {
@@ -83,7 +84,8 @@ public static class WindowsAirPodsServiceManager
 
     private static IEnumerable<AirPodsControlRepairResult> RepairOnRadio(
         nint radio,
-        bool forceRebind)
+        bool forceRebind,
+        IReadOnlyDictionary<string, int> appleProductIds)
     {
         var parameters = new BluetoothDeviceSearchParameters
         {
@@ -107,7 +109,11 @@ public static class WindowsAirPodsServiceManager
         {
             do
             {
-                if (device.Name.Contains("AirPods", StringComparison.OrdinalIgnoreCase))
+                // Same rule as WindowsRememberedAirPodsFinder: a known AirPods product ID
+                // (renamed pairs keep it) or "AirPods" in the name.
+                if (SSAP3.Core.AirPodsDeviceIdentity.IsAirPods(
+                        device.Name,
+                        WindowsRememberedAirPodsFinder.ProductIdFor(device.Address, appleProductIds)))
                 {
                     yield return RepairDevice(radio, ref device, forceRebind);
                 }

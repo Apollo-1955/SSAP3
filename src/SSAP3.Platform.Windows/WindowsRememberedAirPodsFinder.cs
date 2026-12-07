@@ -1,12 +1,19 @@
 using System.Runtime.InteropServices;
+using SSAP3.Core;
 
 namespace SSAP3.Platform.Windows;
 
 public static class WindowsRememberedAirPodsFinder
 {
+    /// <summary>
+    /// Finds the paired AirPods, preferring a connected pair. A device counts as AirPods
+    /// when Windows recorded a known AirPods product ID for it (so renamed AirPods are
+    /// found) or its name contains "AirPods" (<see cref="AirPodsDeviceIdentity"/>).
+    /// </summary>
     public static RememberedBluetoothDevice? FindBest()
     {
         var candidates = new List<RememberedBluetoothDevice>();
+        var appleProductIds = WindowsBluetoothIdentity.GetAppleProductIds();
         var radioParameters = new BluetoothFindRadioParameters
         {
             Size = Marshal.SizeOf<BluetoothFindRadioParameters>(),
@@ -24,7 +31,7 @@ public static class WindowsRememberedAirPodsFinder
             {
                 try
                 {
-                    candidates.AddRange(FindOnRadio(radio));
+                    candidates.AddRange(FindOnRadio(radio, appleProductIds));
                 }
                 finally
                 {
@@ -40,11 +47,20 @@ public static class WindowsRememberedAirPodsFinder
 
         return candidates
             .OrderByDescending(device => device.Connected)
+            .ThenByDescending(device => device.AppleProductId is not null)
             .ThenByDescending(device => device.Authenticated)
             .FirstOrDefault();
     }
 
-    private static IEnumerable<RememberedBluetoothDevice> FindOnRadio(nint radio)
+    /// <summary>The Apple product ID Windows recorded for a device, or null.</summary>
+    internal static int? ProductIdFor(ulong address, IReadOnlyDictionary<string, int> appleProductIds) =>
+        appleProductIds.TryGetValue(address.ToString("X12", System.Globalization.CultureInfo.InvariantCulture), out var productId)
+            ? productId
+            : null;
+
+    private static IEnumerable<RememberedBluetoothDevice> FindOnRadio(
+        nint radio,
+        IReadOnlyDictionary<string, int> appleProductIds)
     {
         var parameters = new BluetoothDeviceSearchParameters
         {
@@ -68,13 +84,15 @@ public static class WindowsRememberedAirPodsFinder
         {
             do
             {
-                if (native.Name.Contains("AirPods", StringComparison.OrdinalIgnoreCase))
+                var productId = ProductIdFor(native.Address, appleProductIds);
+                if (AirPodsDeviceIdentity.IsAirPods(native.Name, productId))
                 {
                     yield return new RememberedBluetoothDevice(
                         native.Name,
                         FormatAddress(native.Address),
                         native.Connected,
-                        native.Authenticated);
+                        native.Authenticated,
+                        productId is { } known && AirPodsAdvertisementParser.IsKnownAirPodsProductId(known) ? known : null);
                 }
 
                 native = NewDeviceInfo();
@@ -197,8 +215,10 @@ public static class WindowsRememberedAirPodsFinder
     private static extern bool CloseHandle(nint handle);
 }
 
+/// <param name="AppleProductId">The known AirPods product ID Windows recorded (e.g. 0x2027), or null when the pair was found by name only.</param>
 public sealed record RememberedBluetoothDevice(
     string Name,
     string Address,
     bool Connected,
-    bool Authenticated);
+    bool Authenticated,
+    int? AppleProductId = null);

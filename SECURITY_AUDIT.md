@@ -234,6 +234,25 @@ capture gives 0 changes. This is still a heuristic: without the identity
 resolving key, SSAP3 cannot prove which pair is the user's, and a strong
 spoofer can still win the lock.
 
+Second follow-up (2026-12-06, after the reinstall): on the user's PC the
+model filter had never been active. `WindowsRememberedAirPodsFinder`
+recognised AirPods only by "AirPods" in the device name. The user's pair
+has a custom name, so the app reported "Not paired" and the paired model
+stayed unknown. With no model, the filter accepted every type-0x07 message,
+including other Apple devices' messages, whose bytes were shown as battery
+("Nearby Unknown (5D17)"). Some of those senders used a new address for
+almost every message, and each one looked like a new sender to the lock.
+Fixes:
+- `AirPodsDeviceIdentity`: a paired device is AirPods when Windows recorded
+  a known AirPods product ID for it (Apple vendor `0x004C`, e.g. `0x2027`),
+  or when its name contains "AirPods". The same rule applies to the
+  diagnostics repair tool.
+- With no paired model, the filter accepts only known AirPods model IDs.
+- The lock takes only a sender heard at least 3 times.
+
+The old rules changed the display 58 and 85 times in two 30 s captures.
+The new rules changed it 0 times in both.
+
 ### S-13 — Medium — Diagnostic bundles are not redacted
 
 `SoundStageDiagnosticCollector.cs:53-92, 308-315` stores full Bluetooth

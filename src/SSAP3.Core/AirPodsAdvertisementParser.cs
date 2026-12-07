@@ -21,19 +21,25 @@ public sealed class AirPodsAdvertisementParser
             [0x1B20] = "AirPods 4 (ANC)",
             [0x0A20] = "AirPods Max",
             [0x1F20] = "AirPods Max (USB-C)",
-            // Inferred from the Bluetooth DI product ID 0x2027 observed on a
-            // paired AirPods Pro 3 (byte-swapped like the entries above).
-            // Not yet confirmed from a captured advertisement; see
-            // HARDWARE_COMPATIBILITY.md.
+            // The byte-swapped Bluetooth DI product ID 0x2027 of a paired
+            // AirPods Pro 3, like the entries above. Seen in nearby
+            // advertisements on 2026-12-06; see HARDWARE_COMPATIBILITY.md.
             [0x2720] = "AirPods Pro 3",
         };
 
-    /// <summary>Advertisement model ID (byte-swapped Bluetooth product ID) for AirPods Pro 3. Inferred.</summary>
+    /// <summary>Advertisement model ID (byte-swapped Bluetooth product ID) for AirPods Pro 3.</summary>
     public const int AirPodsPro3ModelId = 0x2720;
 
     /// <summary>Converts a Bluetooth Device ID product ID (e.g. 0x2027) to the advertisement model ID (0x2720).</summary>
     public static int ModelIdFromProductId(int productId) =>
         ((productId & 0xFF) << 8) | ((productId >> 8) & 0xFF);
+
+    /// <summary>True for the advertisement model IDs of the AirPods models SSAP3 knows.</summary>
+    public static bool IsKnownModel(int modelId) => ModelNames.ContainsKey(modelId);
+
+    /// <summary>True when an Apple Bluetooth Device ID product ID (e.g. 0x2027) belongs to a known AirPods model.</summary>
+    public static bool IsKnownAirPodsProductId(int productId) =>
+        productId is >= 0 and <= 0xFFFF && IsKnownModel(ModelIdFromProductId(productId));
 
     private static readonly IReadOnlyDictionary<int, string> ColorNames =
         new Dictionary<int, string>

@@ -13,6 +13,11 @@ namespace SSAP3.Core;
 /// <see cref="SwitchHold"/>. An identity-resolved advertisement always takes the lock, and
 /// unresolved senders cannot take it back while it is still advertising.
 /// </para>
+/// <para>
+/// Only a sender heard at least <see cref="MinimumSightings"/> times can take the lock.
+/// Some nearby devices use a new address for almost every message (seen 2026-12-06), and
+/// each of those would otherwise look like a fresh, strong sender.
+/// </para>
 /// </summary>
 public sealed class AdvertisementSenderLock
 {
@@ -26,12 +31,15 @@ public sealed class AdvertisementSenderLock
         TimeSpan? acquireWindow = null,
         TimeSpan? silenceTimeout = null,
         double switchMarginDb = 8,
-        TimeSpan? switchHold = null)
+        TimeSpan? switchHold = null,
+        int minimumSightings = 3)
     {
         AcquireWindow = acquireWindow ?? TimeSpan.FromSeconds(3);
         SilenceTimeout = silenceTimeout ?? TimeSpan.FromSeconds(12);
         SwitchMarginDb = switchMarginDb;
         SwitchHold = switchHold ?? TimeSpan.FromSeconds(10);
+        MinimumSightings = minimumSightings;
+        ArgumentOutOfRangeException.ThrowIfLessThan(minimumSightings, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(AcquireWindow, TimeSpan.Zero, nameof(acquireWindow));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(SilenceTimeout, TimeSpan.Zero, nameof(silenceTimeout));
         ArgumentOutOfRangeException.ThrowIfLessThan(SwitchHold, TimeSpan.Zero, nameof(switchHold));
@@ -55,11 +63,18 @@ public sealed class AdvertisementSenderLock
     /// <summary>How long another sender must stay that much stronger before it takes the lock.</summary>
     public TimeSpan SwitchHold { get; }
 
+    /// <summary>How many advertisements a sender needs before it can take the lock.</summary>
+    public int MinimumSightings { get; }
+
     /// <summary>Address of the sender whose advertisements are shown, or null before the first lock.</summary>
     public string? LockedAddress => _locked?.Address;
 
-    /// <summary>Senders heard within <see cref="SilenceTimeout"/> whose advertisements are being ignored.</summary>
-    public int IgnoredSenderCount => _senders.Count - (_locked is not null && _senders.ContainsKey(_locked.Address) ? 1 : 0);
+    /// <summary>
+    /// Established senders (heard at least <see cref="MinimumSightings"/> times within
+    /// <see cref="SilenceTimeout"/>) whose advertisements are being ignored.
+    /// </summary>
+    public int IgnoredSenderCount =>
+        _senders.Values.Count(candidate => !ReferenceEquals(candidate, _locked) && candidate.Sightings >= MinimumSightings);
 
     /// <summary>Forgets every sender, for example when the paired device changes.</summary>
     public void Reset()
@@ -99,7 +114,15 @@ public sealed class AdvertisementSenderLock
                 return false;
             }
 
-            Lock(_senders.Values.MaxBy(candidate => candidate.SmoothedRssi)!);
+            var strongest = _senders.Values
+                .Where(candidate => candidate.Sightings >= MinimumSightings)
+                .MaxBy(candidate => candidate.SmoothedRssi);
+            if (strongest is null)
+            {
+                return false;
+            }
+
+            Lock(strongest);
             return ReferenceEquals(_locked, sender);
         }
 
@@ -115,7 +138,7 @@ public sealed class AdvertisementSenderLock
         }
 
         sender.StrongerSince ??= now;
-        if (now - sender.StrongerSince.Value < SwitchHold)
+        if (now - sender.StrongerSince.Value < SwitchHold || sender.Sightings < MinimumSightings)
         {
             return false;
         }
@@ -142,6 +165,7 @@ public sealed class AdvertisementSenderLock
         }
 
         sender.LastSeen = now;
+        sender.Sightings++;
         sender.IsIdentityResolved |= status.IsIdentityResolved;
         return sender;
     }
@@ -169,6 +193,8 @@ public sealed class AdvertisementSenderLock
         public string Address { get; } = address;
 
         public double SmoothedRssi { get; set; }
+
+        public int Sightings { get; set; }
 
         public DateTimeOffset LastSeen { get; set; }
 
