@@ -37,7 +37,8 @@ try {
         Remove-Ssap3DriverPackages
         Remove-ItemProperty -LiteralPath $RunKey -Name 'SSAP3' -ErrorAction SilentlyContinue
         foreach ($key in @($SpatialRegistry, $ProductRegistry)) {
-            Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
+            try { Remove-Ssap3RegistryKey -Path $key -Recurse }
+            catch { Write-Ssap3Log "Could not remove $($key): $($_.Exception.Message)" }
         }
         if ((Test-Path -LiteralPath $ProgramDataRoot) -and (Test-Ssap3TrustedOwner -Path $ProgramDataRoot)) {
             Remove-Item -LiteralPath $ProgramDataRoot -Recurse -Force

@@ -2,6 +2,29 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Setup can remove its registry key without write access to
+  `HKLM\SOFTWARE`.** Two updates on the user's PC (2026-12-06 23:49 and
+  2026-12-07 00:02) logged "Could not revert step 2 (RegistryValue):
+  Requested registry access is not allowed", and left `HKLM\SOFTWARE\SSAP3`
+  in place. Both were started from a sandboxed tool's shell. A read-only
+  probe there found that an elevated process was refused write access to
+  `HKLM\SOFTWARE`, while it still had DELETE on `HKLM\SOFTWARE\SSAP3`.
+  `Remove-Item` opens the parent key for full write access first. Deleting
+  a key needs only DELETE on that key. The updates the user ran from their
+  own window removed the key normally.
+  - The new `Remove-Ssap3RegistryKey` opens the parent with read rights only.
+    It refuses hive roots and their direct children, and keys that still
+    have subkeys unless `-Recurse` is given.
+  - The undo engine and the uninstaller's no-manifest fallback use it. The
+    fallback used to hide failures (`-ErrorAction SilentlyContinue`); it
+    now logs them.
+  - A failed revert now names the key or file it was working on.
+  - `installer/tests/Test-RegistryKeyRemoval.ps1` (16 checks, no elevation,
+    HKCU only) reproduces the failure. A parent that refuses write access
+    makes `Remove-Item` fail with the same message, and the new function
+    still deletes the key. A 17th check runs the real undo of the product
+    key, only where SSAP3 is not installed (CI). CI runs it in the script
+    checks job.
 - **The case battery is saved as soon as it changes.** The case reports
   only while its lid is open, and SSAP3 shows the last reading as "NN%*"
   after that. That reading was saved only when SSAP3 exited cleanly. A

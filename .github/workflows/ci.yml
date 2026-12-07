@@ -302,6 +302,10 @@ jobs:
           $dev = Select-String -Path installer\*.ps1, installer\*.psm1, installer\SSAP3.iss -Pattern 'Ssap3DevSigning', 'Test-DevSigning'
           if ($dev) { $dev | ForEach-Object { Write-Output "::error file=$($_.Path),line=$($_.LineNumber)::production setup references the development tools: $($_.Line.Trim())" }; exit 1 }
 
+      - name: Registry key removal works when the parent key refuses write access
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\tests\Test-RegistryKeyRemoval.ps1
+
       - name: System-state verifier runs read-only on a clean runner
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\Test-Ssap3SystemState.ps1 -Verify

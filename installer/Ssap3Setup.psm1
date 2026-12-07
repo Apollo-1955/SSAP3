@@ -287,6 +287,37 @@ function Set-Ssap3RegistryValue {
     Complete-Ssap3Step $step
 }
 
+# Deletes a registry key, asking Windows for no more access than that needs.
+# Remove-Item first opens the PARENT key for full write access. Deleting a key needs
+# only DELETE on the key itself (RegDeleteKeyEx ignores the parent handle's rights).
+# An elevated process can be refused write access to HKLM\SOFTWARE while it still
+# holds DELETE on HKLM\SOFTWARE\SSAP3. That happened on 2026-12-06 and 2026-12-07,
+# when the install was started from a sandboxed tool. Each update then logged
+# "Requested registry access is not allowed" and left the product key in place. Here
+# the parent is opened with read rights only. Without -Recurse, a key that still has
+# subkeys is refused. A missing key is not an error. Hive roots and their direct
+# children (such as HKLM:\SOFTWARE) are never deleted.
+function Remove-Ssap3RegistryKey {
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$Recurse)
+    if (-not ($Path -match '^(?<hive>HKLM|HKCU):\\(?<sub>[^\\]+(\\[^\\]+)+)\\?$')) {
+        throw "Refusing to delete '$Path': only keys at least two levels below HKLM: or HKCU: are supported."
+    }
+    $root = if ($Matches.hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
+    $sub = $Matches.sub
+    $split = $sub.LastIndexOf('\')
+    $parent = $root.OpenSubKey($sub.Substring(0, $split),
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        [System.Security.AccessControl.RegistryRights]::ReadKey)
+    if ($null -eq $parent) { return }
+    try {
+        $leaf = $sub.Substring($split + 1)
+        if ($Recurse) { $parent.DeleteSubKeyTree($leaf, $false) } else { $parent.DeleteSubKey($leaf, $false) }
+    }
+    finally {
+        $parent.Close()
+    }
+}
+
 # ---------------------------------------------------------------- processes --
 
 # S-15: only processes whose image lives inside the SSAP3 install folder.
@@ -937,7 +968,7 @@ function Undo-Ssap3Step {
             Restore-Ssap3RegistryValue -Path $d.path -Name $d.name -Prior $d.prior
             if ($d.path -like "$($script:ProductRegistry)*" -and (Test-Path -LiteralPath $d.path)) {
                 $key = Get-Item -LiteralPath $d.path
-                if ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) { Remove-Item -LiteralPath $d.path -Force }
+                if ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) { Remove-Ssap3RegistryKey -Path $d.path }
             }
         }
         'RegistryKeySecurity' {
@@ -1024,7 +1055,13 @@ function Undo-Ssap3Manifest {
             }
             catch {
                 $step.status = 'revert-failed'
-                Write-Ssap3Log "Could not revert step $($step.id) ($($step.type)): $($_.Exception.Message)"
+                # Name the object, so a failure can be traced without the manifest.
+                $data = $step.data
+                $target = $null
+                if ($data -is [System.Collections.IDictionary]) { $target = $data['path'] }
+                elseif ($null -ne $data -and $data.PSObject.Properties['path']) { $target = $data.path }
+                $where = if ($target) { " on $target" } else { '' }
+                Write-Ssap3Log "Could not revert step $($step.id) ($($step.type))$($where): $($_.Exception.Message)"
             }
             Save-Ssap3Manifest
         }
