@@ -44,44 +44,41 @@ public sealed record ListeningVariant(string Name, SpatialEngineMode Mode, Spati
     }
 }
 
-/// <summary>One variant's scores once the test has been revealed.</summary>
-public sealed record ListeningResult(string Label, ListeningVariant Variant, IReadOnlyList<int?> Scores)
+/// <summary>One variant once the test has been revealed: the categories it was preferred for.</summary>
+public sealed record ListeningResult(string Label, ListeningVariant Variant, IReadOnlyList<string> PreferredFor)
 {
-    /// <summary>Mean of the rows that were scored, or null when none were.</summary>
-    public double? Average => Scores.Any(score => score.HasValue) ? Scores.Where(score => score.HasValue).Average(score => score!.Value) : null;
+    /// <summary>How many categories the listener preferred this variant for.</summary>
+    public int Wins => PreferredFor.Count;
 }
 
 /// <summary>
 /// A blind A/B(/C/D/E) comparison: SSAP3 plays the part of the friend who
-/// switches settings out of sight. The variants are shuffled behind letters,
-/// the listener scores each one on the scorecard, and only <see cref="Reveal"/>
-/// shows which letter was which. Scores cannot change after that.
+/// switches settings out of sight. The variants are shuffled behind letters.
+/// For each category the listener picks the letter they prefer (or no
+/// preference), and only <see cref="Reveal"/> shows which letter was which.
+/// The choices cannot change after that.
 /// </summary>
 public sealed class BlindListeningTest
 {
-    public const int MinScore = 1;
-    public const int MaxScore = 10;
     public const int MinVariants = 2;
 
-    /// <summary>The scorecard rows, from the AirPods Pro 3 listening guide.</summary>
-    public static IReadOnlyList<string> Attributes { get; } =
+    /// <summary>The answer for a category where the listener has no preference (cannot hear a difference).</summary>
+    public const int NoPreference = -1;
+
+    /// <summary>
+    /// What the listener picks a favourite for. The owner chose these on
+    /// 2026-12-07, in place of the guide's 12 rows scored 1-10 with sliders.
+    /// </summary>
+    public static IReadOnlyList<string> Categories { get; } =
     [
+        "Bass",
         "Sub-bass",
-        "Mid-bass punch",
-        "Kick impact",
-        "Vocal presence",
-        "Treble detail",
-        "Separation",
-        "Width",
-        "Depth",
-        "Height",
-        "Front-back clarity",
-        "Immersion",
-        "Enjoyment",
+        "Treble",
+        "Clarity",
     ];
 
     private readonly ListeningVariant[] _order;
-    private readonly int?[,] _scores;
+    private readonly int?[] _preferences;
 
     /// <param name="variants">The settings to compare (2 to 5, all different).</param>
     /// <param name="pickBelow">
@@ -112,7 +109,7 @@ public sealed class BlindListeningTest
         }
 
         _order = distinct;
-        _scores = new int?[distinct.Length, Attributes.Count];
+        _preferences = new int?[Categories.Count];
     }
 
     public int Count => _order.Length;
@@ -139,40 +136,56 @@ public sealed class BlindListeningTest
         return _order[index].ToEngineState(stage);
     }
 
-    public int? GetScore(int variant, int attribute)
+    /// <summary>
+    /// The letter (index) preferred for <paramref name="category"/>,
+    /// <see cref="NoPreference"/>, or null when it has not been answered.
+    /// </summary>
+    public int? GetPreference(int category)
     {
-        CheckCell(variant, attribute);
-        return _scores[variant, attribute];
+        CheckCategory(category);
+        return _preferences[category];
     }
 
-    /// <summary>Sets one score (1-10), or clears it with null. Not allowed after the reveal.</summary>
-    public void SetScore(int variant, int attribute, int? score)
+    /// <summary>
+    /// Records which letter the listener prefers for <paramref name="category"/>:
+    /// a letter index, <see cref="NoPreference"/>, or null to clear the answer.
+    /// Not allowed after the reveal.
+    /// </summary>
+    public void SetPreference(int category, int? letter)
     {
-        CheckCell(variant, attribute);
+        CheckCategory(category);
         if (Revealed)
         {
-            throw new InvalidOperationException("Scores are final once the test has been revealed.");
+            throw new InvalidOperationException("The choices are final once the test has been revealed.");
         }
 
-        if (score is < MinScore or > MaxScore)
+        if (letter is { } chosen && chosen != NoPreference && (chosen < 0 || chosen >= Count))
         {
-            throw new ArgumentOutOfRangeException(nameof(score), $"Scores run from {MinScore} to {MaxScore}.");
+            throw new ArgumentOutOfRangeException(nameof(letter), $"Choose a letter from A to {LabelOf(Count - 1)}, or no preference.");
         }
 
-        _scores[variant, attribute] = score;
+        _preferences[category] = letter;
     }
 
-    /// <summary>How many rows of <paramref name="variant"/> have a score.</summary>
-    public int ScoredCount(int variant)
-    {
-        CheckCell(variant, 0);
-        var count = 0;
-        for (var attribute = 0; attribute < Attributes.Count; attribute++)
-        {
-            count += _scores[variant, attribute].HasValue ? 1 : 0;
-        }
+    /// <summary>How many categories have an answer (a letter or no preference).</summary>
+    public int AnsweredCount => _preferences.Count(answer => answer.HasValue);
 
-        return count;
+    /// <summary>The categories with no answer yet, in order.</summary>
+    public IReadOnlyList<string> Unanswered =>
+        Enumerable.Range(0, Categories.Count).Where(category => !_preferences[category].HasValue).Select(category => Categories[category]).ToArray();
+
+    /// <summary>
+    /// The letter or letters preferred for the most categories, or none when no
+    /// category has a preferred letter. Available after the reveal.
+    /// </summary>
+    public IReadOnlyList<string> MostPreferred
+    {
+        get
+        {
+            var results = Results;
+            var most = results.Max(result => result.Wins);
+            return most == 0 ? [] : results.Where(result => result.Wins == most).Select(result => result.Label).ToArray();
+        }
     }
 
     public IReadOnlyList<ListeningResult> Reveal()
@@ -194,16 +207,14 @@ public sealed class BlindListeningTest
                 .Select(variant => new ListeningResult(
                     LabelOf(variant),
                     _order[variant],
-                    Enumerable.Range(0, Attributes.Count).Select(attribute => _scores[variant, attribute]).ToArray()))
+                    Enumerable.Range(0, Categories.Count).Where(category => _preferences[category] == variant).Select(category => Categories[category]).ToArray()))
                 .ToArray();
         }
     }
 
-    private void CheckCell(int variant, int attribute)
+    private static void CheckCategory(int category)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(variant);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(variant, Count);
-        ArgumentOutOfRangeException.ThrowIfNegative(attribute);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(attribute, Attributes.Count);
+        ArgumentOutOfRangeException.ThrowIfNegative(category);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(category, Categories.Count);
     }
 }

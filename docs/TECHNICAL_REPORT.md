@@ -355,13 +355,20 @@ settings out of sight.
 - **Shuffle:** Fisher-Yates with `RandomNumberGenerator.GetInt32`, so every
   order is equally likely and the letters cannot be predicted from the
   pick order.
-- **Scorecard:** the guide's 12 rows (sub-bass, mid-bass punch, kick
-  impact, vocal presence, treble detail, separation, width, depth, height,
-  front-back clarity, immersion, enjoyment), 1–10 or left blank, per
-  letter. **Reveal** locks the scores, shows the table with averages and
-  saves it as JSON in `%LocalAppData%\SSAP3\ListeningTests`. The file
-  holds the scores, the variant names and the stage values. No device
-  name, address or user name.
+- **Which do you prefer?** For each of **bass, sub-bass, treble and
+  clarity** the listener picks the letter they prefer, or "No preference"
+  when they cannot hear a difference. Playing a letter and choosing one are
+  separate, so a choice never changes what is playing. **Reveal** locks the
+  choices and shows the winner for each sound, how many sounds each letter
+  won and the letter preferred most (or a tie). It saves this as JSON in
+  `%LocalAppData%\SSAP3\ListeningTests`. The file holds the choices, the
+  variant names and the stage values. No device name, address or user
+  name.
+  - The first 2.8.0 build instead scored each letter 1–10 with sliders on
+    the guide's 12 rows. The owner asked for forced preferences on
+    2026-12-07, and named the four sounds. Choosing between letters is
+    easier than rating each one on its own scale, and a preference is what
+    a blind A/B test is for.
 - **Override, not a setting:** the test replaces the state the service
   publishes. It does not change `settings.json`. The main window's
   Off/Fixed/Tracked buttons are disabled meanwhile. Closing Settings,
@@ -444,7 +451,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
 
 ## 7. Testing
 
-- **xUnit: 263 tests** (2026-12-07), all passing. They cover:
+- **xUnit: 264 tests** (2026-12-07), all passing. They cover:
   - protocol parsing and the command builder;
   - the decoder and calibration;
   - the simulator pipeline and dropout and recovery states;
@@ -454,7 +461,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
   - the AirPods-sensor provider;
   - battery display filtering and saving;
   - centred bass, the presets and the blind listening test (shared-state
-    fields, shuffle, scoring and reveal);
+    fields, shuffle, preferences, ties and reveal);
   - randomized robustness.
 - **CI** runs these plus the C++ engine tests, the driver build and
   pre-submission checks, CodeQL (C#, C/C++ and Microsoft's driver suites)

@@ -146,12 +146,10 @@ public class BlindListeningTestTests
     private static Func<int, int> Fixed(int value) => bound => value % bound;
 
     [Fact]
-    public void Scorecard_has_the_twelve_guide_rows()
+    public void The_questions_are_the_four_sounds_the_owner_chose()
     {
-        Assert.Equal(12, BlindListeningTest.Attributes.Count);
-        Assert.Equal("Sub-bass", BlindListeningTest.Attributes[0]);
-        Assert.Equal("Enjoyment", BlindListeningTest.Attributes[^1]);
-        Assert.Equal(BlindListeningTest.Attributes.Count, BlindListeningTest.Attributes.Distinct().Count());
+        Assert.Equal(["Bass", "Sub-bass", "Treble", "Clarity"], BlindListeningTest.Categories);
+        Assert.True(BlindListeningTest.NoPreference < 0);
     }
 
     [Fact]
@@ -217,38 +215,64 @@ public class BlindListeningTestTests
     }
 
     [Fact]
-    public void Scores_are_one_to_ten_or_cleared_and_final_after_the_reveal()
+    public void Each_question_takes_one_letter_or_no_preference_and_is_final_after_the_reveal()
     {
-        var test = new BlindListeningTest([ListeningVariant.Off, ListeningVariant.MeasuredCentredBass], Fixed(0));
-        test.SetScore(0, 0, 7);
-        test.SetScore(0, 11, 10);
-        test.SetScore(1, 3, 1);
-        Assert.Equal(7, test.GetScore(0, 0));
-        Assert.Equal(2, test.ScoredCount(0));
-        Assert.Equal(1, test.ScoredCount(1));
+        var test = new BlindListeningTest([ListeningVariant.Off, ListeningVariant.MeasuredCentredBass, ListeningVariant.MeasuredFullBass], Fixed(0));
+        Assert.Equal(0, test.AnsweredCount);
+        Assert.Equal(BlindListeningTest.Categories, test.Unanswered);
 
-        test.SetScore(0, 11, null);
-        Assert.Null(test.GetScore(0, 11));
-        Assert.Equal(1, test.ScoredCount(0));
+        test.SetPreference(0, 1);
+        test.SetPreference(1, 2);
+        test.SetPreference(1, 1); // changing your mind replaces the answer
+        test.SetPreference(3, BlindListeningTest.NoPreference);
+        Assert.Equal(1, test.GetPreference(0));
+        Assert.Equal(1, test.GetPreference(1));
+        Assert.Null(test.GetPreference(2));
+        Assert.Equal(BlindListeningTest.NoPreference, test.GetPreference(3));
+        Assert.Equal(3, test.AnsweredCount);
+        Assert.Equal(["Treble"], test.Unanswered);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetScore(0, 0, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetScore(0, 0, 11));
-        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetScore(2, 0, 5));
-        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetScore(0, 12, 5));
-        Assert.Throws<ArgumentOutOfRangeException>(() => test.Select(2));
+        test.SetPreference(3, null);
+        Assert.Null(test.GetPreference(3));
+        Assert.Equal(2, test.AnsweredCount);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetPreference(0, 3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetPreference(0, -2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetPreference(4, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.SetPreference(-1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.GetPreference(4));
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.Select(3));
 
         var results = test.Reveal();
-        Assert.Throws<InvalidOperationException>(() => test.SetScore(0, 0, 5));
-        Assert.Equal(7, results[0].Average);
-        Assert.Equal(1, results[1].Average);
-        Assert.Equal(12, results[0].Scores.Count);
+        Assert.Throws<InvalidOperationException>(() => test.SetPreference(2, 0));
+        Assert.Empty(results[0].PreferredFor);
+        Assert.Equal(["Bass", "Sub-bass"], results[1].PreferredFor);
+        Assert.Equal(2, results[1].Wins);
+        Assert.Equal(0, results[2].Wins);
+        Assert.Equal(["B"], test.MostPreferred);
     }
 
     [Fact]
-    public void Average_is_null_without_scores()
+    public void No_preference_counts_for_no_letter_and_ties_are_reported()
+    {
+        var test = new BlindListeningTest([ListeningVariant.Off, ListeningVariant.MeasuredCentredBass], Fixed(0));
+        test.SetPreference(0, 0);
+        test.SetPreference(1, 1);
+        test.SetPreference(2, BlindListeningTest.NoPreference);
+        var results = test.Reveal();
+        Assert.Equal(1, results[0].Wins);
+        Assert.Equal(1, results[1].Wins);
+        Assert.Equal(["A", "B"], test.MostPreferred);
+    }
+
+    [Fact]
+    public void Nothing_is_most_preferred_without_a_chosen_letter()
     {
         var test = new BlindListeningTest([ListeningVariant.Off, ListeningVariant.MeasuredCentredBass]);
-        Assert.All(test.Reveal(), result => Assert.Null(result.Average));
+        Assert.Throws<InvalidOperationException>(() => test.MostPreferred);
+        test.SetPreference(0, BlindListeningTest.NoPreference);
+        Assert.All(test.Reveal(), result => Assert.Equal(0, result.Wins));
+        Assert.Empty(test.MostPreferred);
     }
 
     [Fact]

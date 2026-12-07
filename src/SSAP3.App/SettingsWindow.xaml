@@ -122,7 +122,7 @@
                         <StackPanel>
                             <TextBlock Text="Blind A/B test" Style="{StaticResource Heading}" />
                             <TextBlock Style="{StaticResource Note}" Margin="0,0,0,10"
-                                       Text="SSAP3 shuffles the settings you tick behind letters, so you score what you hear rather than what you expect. The engine matches their loudness on the music you are playing (K-weighted, the louder ones are turned down), because louder almost always sounds punchier. Every Fixed variant uses your current speaker angle, distance, height, room, intensity and crossover." />
+                                       Text="SSAP3 shuffles the settings you tick behind letters, so you judge what you hear rather than what you expect. The engine matches their loudness on the music you are playing (K-weighted, the louder ones are turned down), because louder almost always sounds punchier. Every Fixed variant uses your current speaker angle, distance, height, room, intensity and crossover." />
                             <TextBlock Text="Compare" FontSize="12" Margin="0,0,0,4" />
                             <StackPanel x:Name="VariantPanel" Margin="0,0,0,10" />
                             <StackPanel Orientation="Horizontal">
@@ -134,18 +134,19 @@
                     </Border>
                     <Border x:Name="ScoringCard" Style="{StaticResource Card}" Visibility="Collapsed">
                         <StackPanel>
-                            <TextBlock Text="Listen and score" Style="{StaticResource Heading}" />
-                            <WrapPanel x:Name="LetterPanel" Margin="0,0,0,10" />
-                            <TextBlock x:Name="ScoringTitle" FontSize="12" Margin="0,0,0,6" />
-                            <Grid x:Name="ScoreGrid">
+                            <TextBlock Text="Listen" Style="{StaticResource Heading}" />
+                            <TextBlock Text="Play" FontSize="12" Margin="0,0,0,4" />
+                            <WrapPanel x:Name="LetterPanel" Margin="0,0,0,4" />
+                            <TextBlock x:Name="ScoringTitle" FontSize="12" Margin="0,0,0,12" />
+                            <TextBlock Text="Which do you prefer?" Style="{StaticResource Heading}" />
+                            <Grid x:Name="PreferenceGrid">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="90" />
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="44" />
                                 </Grid.ColumnDefinitions>
                             </Grid>
                             <TextBlock Style="{StaticResource Note}" Margin="0,4,0,10"
-                                       Text="1 is poor, 10 is excellent; leave a row at the far left (–) to skip it. Each letter keeps its own scores." />
+                                       Text="Switch between the letters as often as you like, then pick the one you prefer for each sound. Choosing here does not change what is playing. Pick No preference if you cannot hear a difference." />
                             <Button x:Name="RevealButton" Content="Reveal results" Style="{StaticResource QuietButtonStyle}" HorizontalAlignment="Left" Click="Reveal_OnClick" />
                         </StackPanel>
                     </Border>

@@ -18,8 +18,7 @@ public partial class SettingsWindow : Window
 {
     private readonly MainWindow _owner;
     private readonly List<CheckBox> _variantChecks = [];
-    private readonly List<Slider> _scoreSliders = [];
-    private readonly List<TextBlock> _scoreValues = [];
+    private readonly List<RadioButton> _preferenceButtons = [];
     private readonly List<RadioButton> _letterButtons = [];
     private BlindListeningTest? _test;
 
@@ -29,7 +28,6 @@ public partial class SettingsWindow : Window
     // exist. The handlers must ignore that, or they would dereference controls
     // that are still null and overwrite the saved soundstage with defaults.
     private bool _loading = true;
-    private bool _scoresLoading;
 
     internal SettingsWindow(MainWindow owner)
     {
@@ -185,34 +183,55 @@ public partial class SettingsWindow : Window
             VariantPanel.Children.Add(check);
             _variantChecks.Add(check);
         }
+    }
 
-        for (var row = 0; row < BlindListeningTest.Attributes.Count; row++)
+    /// <summary>
+    /// One row per category: a choice of every letter, plus No preference.
+    /// Built when a test starts, because the number of letters depends on it.
+    /// </summary>
+    private void BuildPreferenceRows(int letters)
+    {
+        PreferenceGrid.Children.Clear();
+        PreferenceGrid.RowDefinitions.Clear();
+        _preferenceButtons.Clear();
+        for (var category = 0; category < BlindListeningTest.Categories.Count; category++)
         {
-            ScoreGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var label = new TextBlock { Text = BlindListeningTest.Attributes[row], FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-            var slider = new Slider
+            PreferenceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock { Text = BlindListeningTest.Categories[category], FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6) };
+            var choices = new WrapPanel();
+            for (var letter = 0; letter < letters; letter++)
             {
-                Minimum = 0,
-                Maximum = BlindListeningTest.MaxScore,
-                IsSnapToTickEnabled = true,
-                TickFrequency = 1,
-                Tag = row,
-                Margin = new Thickness(0, 3, 8, 3),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            slider.ValueChanged += ScoreSlider_OnValueChanged;
-            var value = new TextBlock { Text = "–", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-            Grid.SetRow(label, row);
-            Grid.SetRow(slider, row);
-            Grid.SetColumn(slider, 1);
-            Grid.SetRow(value, row);
-            Grid.SetColumn(value, 2);
-            ScoreGrid.Children.Add(label);
-            ScoreGrid.Children.Add(slider);
-            ScoreGrid.Children.Add(value);
-            _scoreSliders.Add(slider);
-            _scoreValues.Add(value);
+                choices.Children.Add(PreferenceButton(category, letter, BlindListeningTest.LabelOf(letter), 52));
+            }
+
+            choices.Children.Add(PreferenceButton(category, BlindListeningTest.NoPreference, "No preference", 112));
+            Grid.SetRow(label, category);
+            Grid.SetRow(choices, category);
+            Grid.SetColumn(choices, 1);
+            PreferenceGrid.Children.Add(label);
+            PreferenceGrid.Children.Add(choices);
         }
+    }
+
+    private RadioButton PreferenceButton(int category, int letter, string text, double width)
+    {
+        var categoryName = BlindListeningTest.Categories[category];
+        var button = new RadioButton
+        {
+            Content = text,
+            GroupName = "Prefer" + category.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Style = (Style)FindResource("SegmentStyle"),
+            Width = width,
+            Margin = new Thickness(0, 0, 6, 6),
+            Tag = (category, letter),
+            ToolTip = letter == BlindListeningTest.NoPreference
+                ? $"No preference for {categoryName.ToLowerInvariant()}"
+                : $"I prefer {text} for {categoryName.ToLowerInvariant()}",
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, $"{categoryName}: {text}");
+        button.Checked += Preference_OnChecked;
+        _preferenceButtons.Add(button);
+        return button;
     }
 
     private void StartTest_OnClick(object sender, RoutedEventArgs e)
@@ -255,16 +274,12 @@ public partial class SettingsWindow : Window
             check.IsEnabled = false;
         }
 
+        BuildPreferenceRows(_test.Count);
         StartTestButton.IsEnabled = false;
         EndTestButton.IsEnabled = true;
         RevealButton.IsEnabled = true;
         ScoringCard.Visibility = Visibility.Visible;
         ResultsCard.Visibility = Visibility.Collapsed;
-        foreach (var slider in _scoreSliders)
-        {
-            slider.IsEnabled = true;
-        }
-
         _letterButtons[0].IsChecked = true;
         TestStatusText.Text = $"Test running with {_test.Count} hidden settings. Your saved mode is paused until you end the test. Give the engine about 5 seconds of music to match the levels before you judge.";
     }
@@ -278,15 +293,6 @@ public partial class SettingsWindow : Window
 
         _test.Select(index);
         PlayCurrentLetter();
-        _scoresLoading = true;
-        for (var row = 0; row < _scoreSliders.Count; row++)
-        {
-            var score = _test.GetScore(index, row);
-            _scoreSliders[row].Value = score ?? 0;
-            _scoreValues[row].Text = score?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
-        }
-
-        _scoresLoading = false;
         UpdateScoringTitle();
     }
 
@@ -299,17 +305,14 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void ScoreSlider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void Preference_OnChecked(object sender, RoutedEventArgs e)
     {
-        if (_scoresLoading || _test is null || _test.Revealed || sender is not Slider { Tag: int row } slider)
+        if (_test is null || _test.Revealed || sender is not RadioButton { Tag: (int category, int letter) })
         {
             return;
         }
 
-        var value = (int)Math.Round(slider.Value);
-        int? score = value >= BlindListeningTest.MinScore ? value : null;
-        _test.SetScore(_test.Current, row, score);
-        _scoreValues[row].Text = score?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
+        _test.SetPreference(category, letter);
         UpdateScoringTitle();
     }
 
@@ -317,7 +320,7 @@ public partial class SettingsWindow : Window
     {
         if (_test is not null)
         {
-            ScoringTitle.Text = $"Playing and scoring {BlindListeningTest.LabelOf(_test.Current)} · {_test.ScoredCount(_test.Current)} of {BlindListeningTest.Attributes.Count} rows scored";
+            ScoringTitle.Text = $"Playing {BlindListeningTest.LabelOf(_test.Current)} · {_test.AnsweredCount} of {BlindListeningTest.Categories.Count} questions answered";
         }
     }
 
@@ -328,11 +331,11 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var unscored = Enumerable.Range(0, _test.Count).Where(index => _test.ScoredCount(index) == 0).Select(BlindListeningTest.LabelOf).ToList();
-        if (unscored.Count > 0 &&
+        var unanswered = _test.Unanswered;
+        if (unanswered.Count > 0 &&
             System.Windows.MessageBox.Show(
                 this,
-                $"{string.Join(", ", unscored)} {(unscored.Count == 1 ? "has" : "have")} no scores yet. Reveal anyway? Scores cannot be changed afterwards.",
+                $"No choice yet for {string.Join(", ", unanswered).ToLowerInvariant()}. Reveal anyway? The choices cannot be changed afterwards.",
                 "Reveal results",
                 MessageBoxButton.OKCancel,
                 MessageBoxImage.Question) != MessageBoxResult.OK)
@@ -341,56 +344,52 @@ public partial class SettingsWindow : Window
         }
 
         var results = _test.Reveal();
-        foreach (var slider in _scoreSliders)
+        foreach (var button in _preferenceButtons)
         {
-            slider.IsEnabled = false;
+            button.IsEnabled = false;
         }
 
         RevealButton.IsEnabled = false;
-        ResultsText.Text = FormatResults(results);
-        ResultsSavedText.Text = SaveResults(results);
+        ResultsText.Text = FormatResults(_test, results);
+        ResultsSavedText.Text = SaveResults(_test, results);
         ResultsCard.Visibility = Visibility.Visible;
         TestStatusText.Text = "Revealed. The letters still play their settings, so you can listen again knowing which is which. End the test to return to your saved mode.";
     }
 
-    private static string FormatResults(IReadOnlyList<ListeningResult> results)
+    /// <summary>The answer for one category as text: a letter, "no preference" or "not answered".</summary>
+    private static string AnswerText(int? answer) => answer switch
+    {
+        null => "not answered",
+        BlindListeningTest.NoPreference => "no preference",
+        { } letter => BlindListeningTest.LabelOf(letter),
+    };
+
+    private static string FormatResults(BlindListeningTest test, IReadOnlyList<ListeningResult> results)
     {
         var text = new System.Text.StringBuilder();
-        text.Append("Row".PadRight(20));
-        foreach (var result in results)
+        for (var category = 0; category < BlindListeningTest.Categories.Count; category++)
         {
-            text.Append(result.Label.PadLeft(5));
+            text.AppendLine($"{BlindListeningTest.Categories[category],-10}{AnswerText(test.GetPreference(category))}");
         }
 
         text.AppendLine();
-        for (var row = 0; row < BlindListeningTest.Attributes.Count; row++)
-        {
-            text.Append(BlindListeningTest.Attributes[row].PadRight(20));
-            foreach (var result in results)
-            {
-                text.Append((result.Scores[row]?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–").PadLeft(5));
-            }
-
-            text.AppendLine();
-        }
-
-        text.Append("Average".PadRight(20));
         foreach (var result in results)
         {
-            text.Append((result.Average?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "–").PadLeft(5));
+            text.AppendLine($"{result.Label}  {result.Wins} of {BlindListeningTest.Categories.Count}  {result.Variant.Name}");
         }
 
-        text.AppendLine().AppendLine();
-        foreach (var result in results)
+        var most = test.MostPreferred;
+        text.AppendLine().Append(most.Count switch
         {
-            text.AppendLine($"{result.Label} = {result.Variant.Name}");
-        }
-
-        return text.ToString().TrimEnd();
+            0 => "No letter was preferred for any sound.",
+            1 => $"Preferred most: {most[0]}.",
+            _ => $"Tied: {string.Join(" and ", most)}.",
+        });
+        return text.ToString();
     }
 
     /// <summary>Saves the revealed results as JSON in %LocalAppData%\SSAP3\ListeningTests (this PC only).</summary>
-    private string SaveResults(IReadOnlyList<ListeningResult> results)
+    private string SaveResults(BlindListeningTest test, IReadOnlyList<ListeningResult> results)
     {
         try
         {
@@ -412,7 +411,16 @@ public partial class SettingsWindow : Window
                     stage.Intensity,
                     stage.BassCrossoverHz,
                 },
-                Attributes = BlindListeningTest.Attributes,
+                Choices = BlindListeningTest.Categories.Select((category, index) => new
+                {
+                    Category = category,
+                    Preferred = test.GetPreference(index) switch
+                    {
+                        null => null,
+                        BlindListeningTest.NoPreference => "No preference",
+                        { } letter => BlindListeningTest.LabelOf(letter),
+                    },
+                }),
                 Variants = results.Select(result => new
                 {
                     result.Label,
@@ -420,9 +428,10 @@ public partial class SettingsWindow : Window
                     Mode = result.Variant.Mode.ToString(),
                     Renderer = result.Variant.Mode == SpatialEngineMode.Off ? null : result.Variant.Renderer.ToString(),
                     BassCentred = result.Variant.Mode != SpatialEngineMode.Off && result.Variant.KeepBassCentred,
-                    result.Scores,
-                    result.Average,
+                    result.PreferredFor,
+                    result.Wins,
                 }),
+                test.MostPreferred,
             };
             File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(document, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             return $"Saved on this PC: {path}";
@@ -459,6 +468,9 @@ public partial class SettingsWindow : Window
         ScoringCard.Visibility = Visibility.Collapsed;
         LetterPanel.Children.Clear();
         _letterButtons.Clear();
+        PreferenceGrid.Children.Clear();
+        PreferenceGrid.RowDefinitions.Clear();
+        _preferenceButtons.Clear();
     }
 
     private void Calibration_OnChanged(object sender, RoutedEventArgs e)

@@ -58,8 +58,8 @@ separate tools in `tools/dev/`.
 - Diagnostic reports are created only when you ask, are saved locally, and
   are redacted by default.
 - Blind listening test results are saved only when you press Reveal, to
-  `%LocalAppData%\SSAP3\ListeningTests`. They hold scores and soundstage
-  values, no device or user identifiers.
+  `%LocalAppData%\SSAP3\ListeningTests`. They hold your choices and
+  soundstage values, no device or user identifiers.
 
 ## Project layout
 

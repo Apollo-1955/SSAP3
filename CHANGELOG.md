@@ -17,8 +17,11 @@
     values follow common mixing practice and have not been listened to yet.
   - **Listening test** (new Settings tab). Pick 2–5 of: Off, or Fixed with
     Measured or Classic, each with or without centred bass. SSAP3 shuffles
-    them behind letters, and you score each letter on the guide's 12-row
-    scorecard. Reveal locks the scores and saves them on this PC
+    them behind letters. For bass, sub-bass, treble and clarity you pick
+    the letter you prefer, or No preference. (The first 2.8.0 build used
+    sliders to score each letter 1–10 on 12 rows; the owner asked for
+    preferences instead.) Reveal locks the choices, shows which letter won
+    each sound and which won most, and saves the result on this PC
     (`%LocalAppData%\SSAP3\ListeningTests`). The test never changes your
     saved settings. Head tracked is not offered.
   - **Level match in the engine.** While a test runs, the engine measures
@@ -28,7 +31,7 @@
   - **Shared state v2 stays 96 bytes.** Offset 52 is now the bass
     crossover (0 = off) and offset 84 the flags (bit 0 = level match).
     Older apps wrote 0 to both. Any other value rejects the record.
-  - 31 new xUnit tests (263), plus new engine smoke tests: crossover
+  - 31 new xUnit tests (263; 264 after the switch to preferences), plus new engine smoke tests: crossover
     flatness, a one-sided 50 Hz tone reaching both ears equally, stage
     limits, no click on toggling, rejection of bad values, the level
     match, and bit-exact Off after a test.
