@@ -122,9 +122,10 @@ The status legend:
    submit it for attestation signing. The development PC procedure,
    including its temporary test signature, is in `tools/dev/README.md`.
    This PC cannot do it, because Secure Boot is on. Before any driver test,
-   rebuild and reinstall the app: the build installed on this PC (staged
-   2026-11-14 11:25) predates driver protocol v4 (`85f4495`) and still
-   speaks v3, whose IOCTL codes the current driver does not accept.
+   rebuild and reinstall the app from the current branch. The build
+   installed on this PC since 2026-12-06 (`46795ef`) speaks protocol v4. The
+   one before it (staged 2026-11-14) still spoke v3, whose IOCTL codes the
+   current driver does not accept.
 3. Run the installer and uninstaller on a disposable Windows 11 VM with
    before/after snapshots.
 4. ~~HRIR convolution renderer~~ **done 2026-11-13** (MIT KEMAR, compiled in).
