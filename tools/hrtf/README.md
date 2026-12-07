@@ -34,9 +34,13 @@ Max onset shift: 33 samples; ...
 Stage EQ: 6 biquads, residual 0.59 dB RMS.
   low shelf    132.9 Hz  Q 0.646   +8.81 dB
   ...
+Centre EQ: 3 biquads, residual 0.50 dB RMS.
+  peaking     8780.3 Hz  Q 0.547   +4.47 dB
+  ...
 ```
 
-It then prints the stage's response before and after the correction.
+It then prints the stage's response, and the centre speaker's response
+relative to the pair, before and after each correction.
 
 The output is deterministic: the same archive gives a byte-identical header.
 
@@ -69,6 +73,23 @@ The output is deterministic: the same archive gives a byte-identical header.
    20 Hz) and removes the ±30° colouration. The engine designs these filters
    at the device rate and applies them to both ears alike, so interaural
    differences are unchanged.
+7. **Voice-focus centre correction** (`kCentreEq`, engine 2.9.0). Voice
+   focus plays the centred part of the mix from a virtual speaker straight
+   ahead. The 0° response has a different tone from the ±30° pair, so the
+   tool fits peaking filters for that speaker alone:
+   - the 0° response is first level-matched to the pair by broadband
+     energy, as the engine does at run time;
+   - then the difference of the two 1/3-octave smoothed power responses is
+     fitted from 500 Hz to 16 kHz, within -9/+6 dB;
+   - a centred voice then has the pair's tone without the pair's comb
+     filter, and the stage correction above flattens both alike.
+
+   The fitting code is in `StageEq.cs`. The first `kCentreEq` rows were
+   computed with this code from the taps already in the header, because the
+   fit only reads the aligned taps and `kScale`, which the header holds
+   exactly. Regenerating from the archive should therefore give the same
+   rows. That has not been checked, because the archive is not on the
+   development PC.
 
 The engine also checks the table's layout with `static_assert`s (ring order,
 azimuth range, onset bounds against its input history), so a malformed

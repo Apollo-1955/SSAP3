@@ -43,11 +43,14 @@
 //
 // Voice focus (engine 2.9.0, flag bit 2, measured renderer): a centred
 // voice played through two virtual speakers reaches each ear twice, about
-// 0.23 ms apart, which notches the presence region (about 2.2 kHz and up).
-// Above 700 Hz the engine estimates how much of the mix is common to both
-// channels (their correlation over 30 ms) and plays that part from a third
-// virtual speaker straight ahead, level-matched to the pair; the rest stays
-// on the pair. Hard-panned or uncorrelated sound is left where it is.
+// a quarter of a millisecond apart, which notches the presence region
+// (first notch near 2 kHz). The engine estimates how much of the mix is
+// common to both channels (their correlation above 700 Hz over 30 ms) and
+// plays that part of the mid, above a fourth-order 700 Hz split, from a
+// third virtual speaker straight ahead. That speaker is level-matched to
+// the pair and has its own fitted correction (kCentreEq), so it has the
+// pair's tone without the comb; the rest stays on the pair. Hard-panned or
+// uncorrelated sound is left where it is.
 
 // Also passed on the command line; repeated so every build of this file is safe
 // from the windows.h min/max macros.
@@ -115,6 +118,8 @@ constexpr float kHrirTrim = 0.35f;
 constexpr float kClassicTrim = 0.65f;
 constexpr int kMaxStageEq = 8;
 static_assert(hrir::kStageEqCount <= kMaxStageEq, "Too many stage EQ biquads.");
+constexpr int kMaxCentreEq = 4;
+static_assert(hrir::kCentreEqCount <= kMaxCentreEq, "Too many centre EQ biquads.");
 // Centred bass: crossover used until the record asks for another one.
 constexpr float kDefaultBassCrossover = 120.0f;
 // Level match: loudness is averaged over about this long (a running mean
@@ -1001,7 +1006,7 @@ private:
                 focusBlend_ = std::max(targetFocus, focusBlend_ - mixStep);
             }
             const float centre = ExtractCentre(cleanLeft, cleanRight);
-            delayCentre_[writeIndex_] = centre;
+            delayCentre_[writeIndex_] = ApplyCentreEq(centre);
             delaySideLeft_[writeIndex_] = cleanLeft - centre;
             delaySideRight_[writeIndex_] = cleanRight - centre;
 
@@ -1242,12 +1247,15 @@ private:
         loudnessHighPass_ = DesignBiquad(BiquadKind::HighPass, 38.13547087602444, 0.5003270373238773, 0.0, rate);
     }
 
-    // Voice focus band (second-order Butterworth high-pass) and the
-    // similarity averaging. Dispatcher thread only.
+    // Voice focus: the similarity band (second-order Butterworth high-pass),
+    // the split of the mid (Linkwitz-Riley low-pass: the centre is the mid
+    // minus it, so little above 1 kHz stays on the pair) and the similarity
+    // averaging. Dispatcher thread only.
     void ConfigureVoiceFocus()
     {
         const double rate = static_cast<double>(sampleRate_);
         focusHighPass_ = DesignBiquad(BiquadKind::HighPass, kVoiceFocusCrossover, 0.7071067811865476, 0.0, rate);
+        focusLowPass_ = DesignBiquad(BiquadKind::LowPass, kVoiceFocusCrossover, 0.7071067811865476, 0.0, rate);
         focusAlpha_ = 1.0 - std::exp(-1.0 / (kVoiceFocusSeconds * rate));
     }
 
@@ -1354,11 +1362,13 @@ private:
         return direction;
     }
 
-    // Voice focus: the part of the input above kVoiceFocusCrossover that both
-    // channels share, scaled by focusBlend_. The similarity is
-    // 2<LR> / (<LL> + <RR>) over about 30 ms: 1 for a centred source, 0 for a
+    // Voice focus: the part of the mid above the kVoiceFocusCrossover split
+    // (mid minus its Linkwitz-Riley low-pass) that both channels share,
+    // scaled by focusBlend_. The similarity is 2<LR> / (<LL> + <RR>) of the
+    // high-passed channels over about 30 ms: 1 for a centred source, 0 for a
     // hard-panned or uncorrelated one. It is squared, so partly correlated
-    // (wide) material is mostly left on the speaker pair.
+    // (wide) material is mostly left on the speaker pair. Every filter runs on
+    // every sample, so switching the focus never starts one cold.
     float ExtractCentre(float left, float right)
     {
         const double highLeft = RunBiquad(focusHighPass_, focusState_[0], static_cast<double>(left));
@@ -1366,6 +1376,8 @@ private:
         focusPowerLeft_ += focusAlpha_ * (highLeft * highLeft - focusPowerLeft_);
         focusPowerRight_ += focusAlpha_ * (highRight * highRight - focusPowerRight_);
         focusCross_ += focusAlpha_ * (highLeft * highRight - focusCross_);
+        const double mid = 0.5 * (static_cast<double>(left) + static_cast<double>(right));
+        const double upperMid = mid - RunTwice(focusLowPass_, focusLowState_, mid);
         if (!(focusBlend_ > 0.0f))
         {
             return 0.0f;
@@ -1381,8 +1393,21 @@ private:
         {
             similarity = 1.0;
         }
-        const double centre = similarity * similarity * static_cast<double>(focusBlend_) * 0.5 * (highLeft + highRight);
+        const double centre = similarity * similarity * static_cast<double>(focusBlend_) * upperMid;
         return std::isfinite(centre) ? static_cast<float>(centre) : 0.0f;
+    }
+
+    // The centre speaker's own correction (kCentreEq): applied to what it
+    // plays only, so the pair is unchanged and sides + centre still sum to
+    // the input before the speakers' filters.
+    float ApplyCentreEq(float centre)
+    {
+        double value = static_cast<double>(centre);
+        for (int index = 0; index < centreEqCount_; ++index)
+        {
+            value = RunBiquad(centreEq_[static_cast<std::size_t>(index)], centreEqState_[static_cast<std::size_t>(index)], value);
+        }
+        return std::isfinite(value) ? static_cast<float>(value) : 0.0f;
     }
 
     static double FilterEnergy(const EarFilter& filter)
@@ -1437,6 +1462,14 @@ private:
     void ResetVoiceFocus()
     {
         for (auto& z : focusState_)
+        {
+            z.fill(0.0);
+        }
+        for (auto& z : focusLowState_)
+        {
+            z.fill(0.0);
+        }
+        for (auto& z : centreEqState_)
         {
             z.fill(0.0);
         }
@@ -1529,65 +1562,83 @@ private:
         filter.wholeDelay = whole;
     }
 
-    // Designs the fitted stage EQ (ssap3_hrir_data.h) at the device rate with
-    // the RBJ cookbook formulas the offline fitter used. Filters at or above
-    // 0.45 x the rate are skipped (for example the treble ones at 8 or 16 kHz).
-    // Dispatcher thread only.
+    // Designs the fitted stage EQ and the voice-focus centre EQ
+    // (ssap3_hrir_data.h) at the device rate with the RBJ cookbook formulas
+    // the offline fitter used. Filters at or above 0.45 x the rate are skipped
+    // (for example the treble ones at 8 or 16 kHz). Dispatcher thread only.
     void ConfigureStageEq()
     {
-        stageEqCount_ = 0;
         const double rate = static_cast<double>(sampleRate_);
+        stageEqCount_ = 0;
         for (int index = 0; index < hrir::kStageEqCount && stageEqCount_ < kMaxStageEq; ++index)
         {
-            const double type = static_cast<double>(hrir::kStageEq[index][0]);
-            const double frequency = static_cast<double>(hrir::kStageEq[index][1]);
-            const double q = static_cast<double>(hrir::kStageEq[index][2]);
-            const double gainDb = static_cast<double>(hrir::kStageEq[index][3]);
-            if (!(frequency > 0.0 && frequency < 0.45 * rate && q > 0.0 && std::abs(gainDb) <= 24.0))
+            if (DesignFittedBiquad(hrir::kStageEq[index], rate, stageEq_[static_cast<std::size_t>(stageEqCount_)]))
             {
-                continue;
+                ++stageEqCount_;
             }
-
-            const double a = std::pow(10.0, gainDb / 40.0);
-            const double w0 = 2.0 * kPiDouble * frequency / rate;
-            const double cosine = std::cos(w0);
-            const double alpha = std::sin(w0) / (2.0 * q);
-            double b0 = 1.0;
-            double b1 = 0.0;
-            double b2 = 0.0;
-            double a0 = 1.0;
-            double a1 = 0.0;
-            double a2 = 0.0;
-            if (type < 0.5)
-            {
-                // Low shelf.
-                const double root = 2.0 * std::sqrt(a) * alpha;
-                b0 = a * ((a + 1.0) - (a - 1.0) * cosine + root);
-                b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosine);
-                b2 = a * ((a + 1.0) - (a - 1.0) * cosine - root);
-                a0 = (a + 1.0) + (a - 1.0) * cosine + root;
-                a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosine);
-                a2 = (a + 1.0) + (a - 1.0) * cosine - root;
-            }
-            else
-            {
-                // Peaking.
-                b0 = 1.0 + alpha * a;
-                b1 = -2.0 * cosine;
-                b2 = 1.0 - alpha * a;
-                a0 = 1.0 + alpha / a;
-                a1 = -2.0 * cosine;
-                a2 = 1.0 - alpha / a;
-            }
-
-            Biquad& biquad = stageEq_[stageEqCount_];
-            biquad.b0 = b0 / a0;
-            biquad.b1 = b1 / a0;
-            biquad.b2 = b2 / a0;
-            biquad.a1 = a1 / a0;
-            biquad.a2 = a2 / a0;
-            ++stageEqCount_;
         }
+        centreEqCount_ = 0;
+        for (int index = 0; index < hrir::kCentreEqCount && centreEqCount_ < kMaxCentreEq; ++index)
+        {
+            if (DesignFittedBiquad(hrir::kCentreEq[index], rate, centreEq_[static_cast<std::size_t>(centreEqCount_)]))
+            {
+                ++centreEqCount_;
+            }
+        }
+    }
+
+    // One fitted row {type (0 = low shelf, 1 = peaking), frequency, Q, gain dB}.
+    // Writes the biquad and returns true, or leaves it alone and returns false
+    // for a row out of range or too high for the rate.
+    static bool DesignFittedBiquad(const float (&row)[4], double rate, Biquad& biquad)
+    {
+        const double type = static_cast<double>(row[0]);
+        const double frequency = static_cast<double>(row[1]);
+        const double q = static_cast<double>(row[2]);
+        const double gainDb = static_cast<double>(row[3]);
+        if (!(frequency > 0.0 && frequency < 0.45 * rate && q > 0.0 && std::abs(gainDb) <= 24.0))
+        {
+            return false;
+        }
+
+        const double a = std::pow(10.0, gainDb / 40.0);
+        const double w0 = 2.0 * kPiDouble * frequency / rate;
+        const double cosine = std::cos(w0);
+        const double alpha = std::sin(w0) / (2.0 * q);
+        double b0 = 1.0;
+        double b1 = 0.0;
+        double b2 = 0.0;
+        double a0 = 1.0;
+        double a1 = 0.0;
+        double a2 = 0.0;
+        if (type < 0.5)
+        {
+            // Low shelf.
+            const double root = 2.0 * std::sqrt(a) * alpha;
+            b0 = a * ((a + 1.0) - (a - 1.0) * cosine + root);
+            b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosine);
+            b2 = a * ((a + 1.0) - (a - 1.0) * cosine - root);
+            a0 = (a + 1.0) + (a - 1.0) * cosine + root;
+            a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosine);
+            a2 = (a + 1.0) + (a - 1.0) * cosine - root;
+        }
+        else
+        {
+            // Peaking.
+            b0 = 1.0 + alpha * a;
+            b1 = -2.0 * cosine;
+            b2 = 1.0 - alpha * a;
+            a0 = 1.0 + alpha / a;
+            a1 = -2.0 * cosine;
+            a2 = 1.0 - alpha / a;
+        }
+
+        biquad.b0 = b0 / a0;
+        biquad.b1 = b1 / a0;
+        biquad.b2 = b2 / a0;
+        biquad.a1 = a1 / a0;
+        biquad.a2 = a2 / a0;
+        return true;
     }
 
     // y[n] = sum_k h[k] x[n - wholeDelay - k], read straight from the input
@@ -1803,6 +1854,8 @@ private:
         }
         for (const double energy : makeupEnergy_) finite = finite && std::isfinite(energy);
         for (const auto& z : focusState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+        for (const auto& z : focusLowState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+        for (const auto& z : centreEqState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
         finite = finite && std::isfinite(focusPowerLeft_) && std::isfinite(focusPowerRight_) && std::isfinite(focusCross_);
         return finite && std::isfinite(levelGain_) && std::isfinite(makeupGain_) && std::isfinite(makeupTarget_) &&
             IsFinite(limiterGain_);
@@ -2066,6 +2119,11 @@ private:
     // Voice focus.
     Biquad focusHighPass_{};
     std::array<BiquadState, 2> focusState_{}; // [channel]
+    Biquad focusLowPass_{};
+    std::array<BiquadState, 2> focusLowState_{}; // [section]: the mid's Linkwitz-Riley low-pass
+    std::array<Biquad, kMaxCentreEq> centreEq_{};
+    int centreEqCount_ = 0;
+    std::array<BiquadState, kMaxCentreEq> centreEqState_{};
     double focusAlpha_ = 0.0;
     double focusPowerLeft_ = 0.0;
     double focusPowerRight_ = 0.0;

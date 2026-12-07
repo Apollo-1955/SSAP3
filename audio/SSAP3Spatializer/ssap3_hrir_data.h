@@ -418,4 +418,17 @@ inline constexpr float kStageEq[kStageEqCount][4] = {
     {1.0f, 8579.7f, 3.430f, 6.00f},
     {1.0f, 9050.6f, 0.400f, -2.19f},
 };
+
+// Voice-focus centre speaker correction (engine 2.9.0), applied only to what the
+// virtual speaker straight ahead plays, before the stage correction above. Fitted so
+// that the 0 degree response, level-matched to the +-30 degree pair by broadband energy,
+// has the pair's power response (1/3-octave smoothed) from 500 Hz to 16 kHz,
+// within -9 to +6 dB. A centred voice then keeps the pair's tone without its comb filter.
+// Fit residual: 0.50 dB RMS (at 48 kHz). Same row format as kStageEq (peaking filters only).
+inline constexpr int kCentreEqCount = 3;
+inline constexpr float kCentreEq[kCentreEqCount][4] = {
+    {1.0f, 8780.3f, 0.547f, 4.47f},
+    {1.0f, 13348.5f, 2.641f, -6.82f},
+    {1.0f, 3104.3f, 4.000f, -1.58f},
+};
 } // namespace ssap3::hrir

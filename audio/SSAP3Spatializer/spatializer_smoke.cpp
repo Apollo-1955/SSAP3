@@ -1218,14 +1218,16 @@ int wmain(int argc, wchar_t** argv)
             const double noiseDb = KWeightedDb(noise, at(3.5), at(5.0));
             makeupMeasuredDb = KWeightedDb(measuredOutput, at(3.5), at(5.0)) - noiseDb;
             makeupClassicDb = KWeightedDb(classicOutput, at(3.5), at(5.0)) - noiseDb;
-            Require(std::abs(makeupMeasuredDb) < 0.5 && std::abs(makeupClassicDb) < 0.5,
-                "Match loudness left the stage more than 0.5 dB from the input's loudness.");
+            const std::string makeupLevel = "Match loudness left the stage more than 0.5 dB from the input's loudness: Measured " +
+                std::to_string(makeupMeasuredDb) + " dB, Classic " + std::to_string(makeupClassicDb) + " dB.";
+            Require(std::abs(makeupMeasuredDb) < 0.5 && std::abs(makeupClassicDb) < 0.5, makeupLevel.c_str());
 
             const Buffers loud = MakeNoise(48000 * 3, 0.95f);
             const Buffers loudOutput = Stream(entry, loud, block, [&louder](std::int32_t) { return louder; });
             Require(AllFinite(loudOutput), "Match loudness on loud input produced non-finite output.");
             makeupLoudPeak = PeakFrom(loudOutput, 0);
-            Require(makeupLoudPeak <= 0.8915, "The match-loudness limiter let a peak above -1 dBFS through.");
+            const std::string peakMessage = "The match-loudness limiter let a peak above -1 dBFS through: " + std::to_string(makeupLoudPeak) + ".";
+            Require(makeupLoudPeak <= 0.8915, peakMessage.c_str());
 
             StateRequest offLouder = off;
             offLouder.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagVoiceFocus;
@@ -1266,13 +1268,18 @@ int wmain(int argc, wchar_t** argv)
             focus.flags = ssap3::kStateFlagVoiceFocus;
             const EarResponse monoOff = MonoImpulseResponse(entry, fixed);
             const EarResponse monoOn = MonoImpulseResponse(entry, focus);
-            Require(std::abs(IldDb(monoOn)) < 0.5 && std::abs(ItdMs(monoOn)) < 0.03, "Voice focus moved a centred source off centre.");
+            const std::string centring = "Voice focus moved a centred source off centre: ILD " + std::to_string(IldDb(monoOn)) +
+                " dB, ITD " + std::to_string(ItdMs(monoOn)) + " ms.";
+            Require(std::abs(IldDb(monoOn)) < 0.5 && std::abs(ItdMs(monoOn)) < 0.03, centring.c_str());
             focusRippleOff = PresenceRippleDb(monoOff.left, 48000.0);
             focusRippleOn = PresenceRippleDb(monoOn.left, 48000.0);
-            Require(focusRippleOn < focusRippleOff, "Voice focus did not smooth a centred source's presence region (1-8 kHz).");
+            const std::string ripple = "Voice focus did not smooth a centred source's presence region (1-8 kHz): ripple off " +
+                std::to_string(focusRippleOff) + " dB, on " + std::to_string(focusRippleOn) + " dB.";
+            Require(focusRippleOn < focusRippleOff, ripple.c_str());
             focusTone = StageTone(monoOn.left, {}, 48000.0);
-            Require(focusTone.lowestDb > -8.0 && focusTone.highestDb < 6.0,
-                "With voice focus, a centred source's 1/3-octave balance (40 Hz - 12.5 kHz) is outside -8/+6 dB of its mid-range.");
+            const std::string balance = "With voice focus, a centred source's 1/3-octave balance (40 Hz - 12.5 kHz) is outside -8/+6 dB of its mid-range: " +
+                std::to_string(focusTone.lowestDb) + " to " + std::to_string(focusTone.highestDb) + " dB.";
+            Require(focusTone.lowestDb > -8.0 && focusTone.highestDb < 6.0, balance.c_str());
 
             constexpr std::int32_t block = 480;
             const auto at = [](double seconds) { return static_cast<std::size_t>(seconds * 48000.0); };
@@ -1281,7 +1288,8 @@ int wmain(int argc, wchar_t** argv)
             const Buffers monoNoiseOff = Stream(entry, mono, block, [&fixed](std::int32_t) { return fixed; });
             const Buffers monoNoiseOn = Stream(entry, mono, block, [&focus](std::int32_t) { return focus; });
             focusMonoDb = KWeightedDb(monoNoiseOn, at(1.0), at(2.0)) - KWeightedDb(monoNoiseOff, at(1.0), at(2.0));
-            Require(std::abs(focusMonoDb) < 1.5, "Voice focus changed the loudness of a centred source by 1.5 dB or more.");
+            const std::string monoLevel = "Voice focus changed the loudness of a centred source by 1.5 dB or more: " + std::to_string(focusMonoDb) + " dB.";
+            Require(std::abs(focusMonoDb) < 1.5, monoLevel.c_str());
 
             Buffers leftOnly = MakeNoise(48000, 0.1f);
             std::fill(leftOnly[1].begin(), leftOnly[1].end(), 0.0f);
@@ -1293,7 +1301,8 @@ int wmain(int argc, wchar_t** argv)
             const Buffers wideOff = Stream(entry, wide, block, [&fixed](std::int32_t) { return fixed; });
             const Buffers wideOn = Stream(entry, wide, block, [&focus](std::int32_t) { return focus; });
             focusUncorrelatedChange = NormalizedDifference(wideOff[0], wideOn[0]);
-            Require(focusUncorrelatedChange < 0.1, "Voice focus changed uncorrelated stereo by 10 % or more.");
+            const std::string wideChange = "Voice focus changed uncorrelated stereo by 10 % or more: " + std::to_string(focusUncorrelatedChange) + ".";
+            Require(focusUncorrelatedChange < 0.1, wideChange.c_str());
 
             // Switching it fades (no click), on a centred source.
             constexpr std::int32_t toggleBlock = 256;
