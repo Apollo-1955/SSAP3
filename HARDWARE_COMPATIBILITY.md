@@ -115,8 +115,14 @@ After the user reinstalled the app with the lock, its panel still changed
   only)" and a steady L 60 / R 60. The strongest `0x2720` sender
   (−46 to −61 dBm, both buds in ear) reported 60/60, and a weaker one
   reported 90/90.
-- Whether the nibble is the level rounded down (so 69 % shows as 60 %) is
-  **not yet confirmed**. Only 91 → 9 has been compared so far.
+- The user then checked the iPad: the buds were in the 60–69 % range. That
+  matches SSAP3's 60/60, so the lock was showing the user's own pair, not
+  the weaker 90/90 one.
+- Every comparison so far (70 → 7, 91 → 9, 60–69 → 6) fits the nibble
+  being the tens digit, so SSAP3 shows the bottom of a 10-point range and
+  can read up to 9 points low. A level of 65–69 % reading 60 % would
+  confirm rounding down rather than to the nearest step. The user gave the
+  range only, so that is **not yet confirmed**.
 
 ## Feature matrix for AirPods Pro 3
 
