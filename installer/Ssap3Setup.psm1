@@ -282,9 +282,50 @@ function Set-Ssap3RegistryValue {
     param([string]$Path, [string]$Name, $Value, [string]$Kind, [string]$Reason)
     $prior = Get-Ssap3RegistryValue -Path $Path -Name $Name
     $step = Add-Ssap3Step -Type 'RegistryValue' -Data @{ path = $Path; name = $Name; prior = $prior; reason = $Reason }
-    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $Path)) { New-Ssap3RegistryKey -Path $Path }
     New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Kind -Force | Out-Null
     Complete-Ssap3Step $step
+}
+
+# Splits a registry path at least two levels below HKLM: or HKCU: (for example
+# HKLM:\SOFTWARE\SSAP3) into its hive, parent subkey and leaf name. Hive roots and
+# their direct children (such as HKLM:\SOFTWARE) are refused.
+function Split-Ssap3RegistryPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not ($Path -match '^(?<hive>HKLM|HKCU):\\(?<sub>[^\\]+(\\[^\\]+)+)\\?$')) {
+        throw "Unsupported registry path '$Path': only keys at least two levels below HKLM: or HKCU: are supported."
+    }
+    $hive = $Matches.hive
+    $sub = $Matches.sub
+    $split = $sub.LastIndexOf('\')
+    $root = if ($hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
+    [pscustomobject]@{
+        Root       = $root
+        Parent     = $sub.Substring(0, $split)
+        Leaf       = $sub.Substring($split + 1)
+        ParentPath = "$($hive):\$($sub.Substring(0, $split))"
+    }
+}
+
+# Creates a registry key, and any missing parent below the hive's top level, asking
+# Windows only for what that needs: KEY_CREATE_SUB_KEY on the parent. New-Item
+# opens the parent for full write access. The restricted context described at
+# Remove-Ssap3RegistryKey refuses that for HKLM\SOFTWARE but allows creating
+# subkeys. Without this, an update from that context fails as soon as the reverted
+# product key has to be created again. An existing key is left as it is.
+function New-Ssap3RegistryKey {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $parts = Split-Ssap3RegistryPath -Path $Path
+    if (Test-Path -LiteralPath $Path) { return }
+    if ($parts.Parent.Contains('\') -and -not (Test-Path -LiteralPath $parts.ParentPath)) {
+        New-Ssap3RegistryKey -Path $parts.ParentPath
+    }
+    $parent = $parts.Root.OpenSubKey($parts.Parent,
+        [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+        [System.Security.AccessControl.RegistryRights]'ReadKey, CreateSubKey')
+    if ($null -eq $parent) { throw "Cannot create '$Path': its parent key does not exist." }
+    try { $parent.CreateSubKey($parts.Leaf).Close() }
+    finally { $parent.Close() }
 }
 
 # Deletes a registry key, asking Windows for no more access than that needs.
@@ -299,19 +340,13 @@ function Set-Ssap3RegistryValue {
 # children (such as HKLM:\SOFTWARE) are never deleted.
 function Remove-Ssap3RegistryKey {
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$Recurse)
-    if (-not ($Path -match '^(?<hive>HKLM|HKCU):\\(?<sub>[^\\]+(\\[^\\]+)+)\\?$')) {
-        throw "Refusing to delete '$Path': only keys at least two levels below HKLM: or HKCU: are supported."
-    }
-    $root = if ($Matches.hive -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
-    $sub = $Matches.sub
-    $split = $sub.LastIndexOf('\')
-    $parent = $root.OpenSubKey($sub.Substring(0, $split),
+    $parts = Split-Ssap3RegistryPath -Path $Path
+    $parent = $parts.Root.OpenSubKey($parts.Parent,
         [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
         [System.Security.AccessControl.RegistryRights]::ReadKey)
     if ($null -eq $parent) { return }
     try {
-        $leaf = $sub.Substring($split + 1)
-        if ($Recurse) { $parent.DeleteSubKeyTree($leaf, $false) } else { $parent.DeleteSubKey($leaf, $false) }
+        if ($Recurse) { $parent.DeleteSubKeyTree($parts.Leaf, $false) } else { $parent.DeleteSubKey($parts.Leaf, $false) }
     }
     finally {
         $parent.Close()

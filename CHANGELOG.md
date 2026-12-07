@@ -19,12 +19,20 @@
     fallback used to hide failures (`-ErrorAction SilentlyContinue`); it
     now logs them.
   - A failed revert now names the key or file it was working on.
-  - `installer/tests/Test-RegistryKeyRemoval.ps1` (16 checks, no elevation,
-    HKCU only) reproduces the failure. A parent that refuses write access
-    makes `Remove-Item` fail with the same message, and the new function
-    still deletes the key. A 17th check runs the real undo of the product
-    key, only where SSAP3 is not installed (CI). CI runs it in the script
-    checks job.
+  - **Creating the key had the same problem.** Once the old key is removed,
+    the update has to create it again. `New-Item -Path ... -Force` also
+    opens the parent for full write access. In Windows PowerShell 5.1 it
+    then creates the key and still throws "Requested registry access is not
+    allowed", so the install would have stopped. The new
+    `New-Ssap3RegistryKey` asks only for KEY_CREATE_SUB_KEY on the parent,
+    which that context allows. `Set-Ssap3RegistryValue` uses it.
+  - `installer/tests/Test-RegistryKeyAccess.ps1` (30 checks, no elevation,
+    HKCU only) gives a parent key the same restriction: no set-value, but
+    creating subkeys is allowed. `Remove-Item` and `New-Item -Force` then
+    fail with the message from the log, and the two new functions still
+    work. Two more checks create and undo the real product key, only where
+    SSAP3 is not installed (CI). CI runs the script in the script checks
+    job.
 - **The case battery is saved as soon as it changes.** The case reports
   only while its lid is open, and SSAP3 shows the last reading as "NN%*"
   after that. That reading was saved only when SSAP3 exited cleanly. A
