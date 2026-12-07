@@ -57,6 +57,9 @@ separate tools in `tools/dev/`.
   computer.
 - Diagnostic reports are created only when you ask, are saved locally, and
   are redacted by default.
+- Blind listening test results are saved only when you press Reveal, to
+  `%LocalAppData%\SSAP3\ListeningTests`. They hold scores and soundstage
+  values, no device or user identifiers.
 
 ## Project layout
 
@@ -94,6 +97,10 @@ Installation and removal are covered in [docs/INSTALL.md](docs/INSTALL.md).
 - The soundstage uses measured HRTFs from a generic dummy head (MIT KEMAR).
   It is not personalised, and it does not give you Apple's Personalized
   Spatial Audio or use an ear scan.
+- The Punch and Immersive presets are starting points from common mixing
+  practice, not measured optima. The blind listening test matches loudness
+  with a standard weighting (ITU-R BS.1770), which is close to, but not the
+  same as, how loud each setting sounds to you.
 
 ## License and credits
 

@@ -290,6 +290,129 @@ Settings → Soundstage → **Renderer**: *Measured* (the default) or *Classic*.
     2.6.0, which keeps headroom for the restored bass);
   - head sweep and renderer switches: no clicks.
 
+### 5.6 Centred bass (engine 2.8.0)
+
+Settings → Soundstage → **Keep bass centred**, on by default at 120 Hz
+(60–160 Hz, in 5 Hz steps). In a mixing room the kick and bass sit in the
+middle and hit both ears together, and speakers place little below about
+120 Hz. The AirPods Pro 3 listening guide this feature follows gives the same advice. The
+engine had been sending bass through the same speaker cues as everything
+else. For a bass that is hard-panned in the mix, that gave a lopsided,
+roomy low end.
+
+- **Crossover:** fourth-order Linkwitz-Riley. Each half is two identical
+  RBJ Butterworth biquads (Q = 1/√2), in double precision, transposed
+  direct form II. LR4 low-pass plus high-pass sums to an all-pass: flat
+  magnitude, and the same phase in both ears.
+- **What each ear gets:**
+  - above the crossover, HP4 of the renderer's full output (direct path at
+    distance gain, plus room), per ear;
+  - below it, LP4 of the **mid of the direct path**, ½(direct L + direct R)
+    × distance gain. Both ears get the same signal, with no room.
+- **Why the direct path's mid and not the input:** it has the renderer's
+  own level, timbre correction and delay. That means the two halves meet
+  at the crossover with matched gain and phase, with no estimate needed.
+  What is lost below the crossover is the interaural difference and the
+  room. That is the point of the feature.
+- **Always running:** both renderers' "plain" and "centred" outputs are
+  computed every sample, so switching either the renderer or the bass
+  never starts a filter cold. The bass blend ramps over 25 ms.
+- **Wire format:** offset 52 (`bassCrossoverHz`, previously reserved). 0 =
+  off; otherwise 60–160 Hz. Any other value rejects the whole record (bit-exact
+  pass-through). Older apps wrote 0 there, so the v2 layout is unchanged.
+- **Default:** settings saved before 2.8.0 have no `KeepBassCentred`, so
+  they load with it on. This changes how Fixed mode sounds for existing
+  users. The checkbox turns it off.
+
+### 5.7 Punch and Immersive presets
+
+Two buttons on the Soundstage tab. They only set the existing controls and
+keep the chosen renderer:
+
+| Preset | Angle | Distance | Height | Room | Intensity | Bass centred |
+| --- | --- | --- | --- | --- | --- | --- |
+| Punch | ±30° | 1.0 m | 0° | 0.2 | 100 % | below 120 Hz |
+| Immersive | ±45° | 1.5 m | +10° | 1.0 | 100 % | below 100 Hz |
+
+- Punch keeps room reflections low, because reflections soften attack.
+  It stays at 1 m: closer raises the direct level (distance gain up to
+  1.5×) and eats clipping headroom.
+- Immersive sounds quieter than Punch, because the speakers are further
+  away. That is why the listening test level-matches (§5.8).
+- These values follow common mixing practice. They are **not** a
+  measurement of what sounds best, and nobody has listened to them yet.
+
+### 5.8 Blind listening test with level match
+
+Settings → **Listening test**. SSAP3 plays the friend who switches
+settings out of sight.
+
+- **Variants:** Off, and Fixed with Measured or Classic, each with or
+  without centred bass (2 to 5 of them). Every Fixed variant uses the
+  listener's own angle, distance, height, room, intensity and crossover.
+  Head tracked is not offered: it needs real tracking (not available on
+  this PC), and a moving source cannot be compared blind against fixed ones.
+- **Shuffle:** Fisher-Yates with `RandomNumberGenerator.GetInt32`, so every
+  order is equally likely and the letters cannot be predicted from the
+  pick order.
+- **Scorecard:** the guide's 12 rows (sub-bass, mid-bass punch, kick
+  impact, vocal presence, treble detail, separation, width, depth, height,
+  front-back clarity, immersion, enjoyment), 1–10 or left blank, per
+  letter. **Reveal** locks the scores, shows the table with averages and
+  saves it as JSON in `%LocalAppData%\SSAP3\ListeningTests`. The file
+  holds the scores, the variant names and the stage values. No device
+  name, address or user name.
+- **Override, not a setting:** the test replaces the state the service
+  publishes. It does not change `settings.json`. The main window's
+  Off/Fixed/Tracked buttons are disabled meanwhile. Closing Settings,
+  pressing End test or exiting SSAP3 returns the saved mode. On exit the
+  service writes the saved state as its last record.
+- **Why the engine level-matches:** louder sounds better in a quick
+  comparison, and the variants differ by several dB. Only the engine
+  hears the audio, and it has no channel back to the app, so the engine
+  matches levels itself when flag bit 0 at offset 84 is set:
+  - It runs all five variants' outputs through ITU-R BS.1770 K-weighting.
+    The weighting uses RBJ designs whose parameters reproduce the
+    standard's 48 kHz coefficients, so every device rate gets the same
+    curve. Each variant is computed as it would sound at the current
+    intensity, d + (w − d) · intensity.
+  - The mean square is gated at 1e-8 (about −80 dB) so silence does not
+    count. It is a running mean for the first 3 s, then an exponential
+    average over 3 s.
+  - The playing variant is attenuated to the quietest one:
+    gain = √(E_quietest / E_playing), clamped to at most 1. **Nothing is
+    ever turned up.** The gain glides with a 30 ms time constant in double
+    precision, so it can return exactly to 1.
+  - While the flag is set Off is not bypassed: it is processed at mix 0
+    so its gain can follow. Once the flag clears and the gain is exactly
+    1, the bit-exact bypass returns.
+  - Unknown flag bits reject the whole record.
+- **Cost:** the level match adds 5 × 2 × 2 biquads per sample. The
+  real-time test runs with everything on: both renderers, centred bass,
+  the level match and continuous head motion.
+- **The engine's own measurements (CI run #48, `2a68412`):**
+  - crossover flatness: a centred tone at 40, 80, 120, 160 and 240 Hz
+    changes level by at most **0.024 dB** with centred bass on (limit 0.3);
+  - a 50 Hz tone from the left input only, room on: the ear difference
+    RMS(L − R) / RMS(L + R) drops from **0.20** without centred bass to
+    **0.0057** with it;
+  - with centred bass the stage's bass is −0.46 dB relative to the
+    mid-range (−0.39 dB without). ILD and ITD above the crossover are
+    unchanged;
+  - level match on 8 s of noise, K-weighted: input −17.93 dB; Off
+    −24.13 dB, Measured with centred bass −24.12 dB (−23.85 dB
+    unmatched), Classic −24.13 dB. All three are **within 0.012 dB**.
+    Off is turned down by about 6 dB in a test, because the processed
+    variants are that much quieter than the input;
+  - bit-exact Off after a test ends; no click when centred bass is toggled;
+  - cost with everything on and the head turning: **1.8 % of one core**
+    (2.7.0: 1.1 %);
+  - all earlier measurements (cues, stage tone, classic renderer, level
+    for broadband noise −5.83 dB) match run #23 to the precision reported
+    there. Without centred bass the stage is unchanged.
+- **Not verified by listening.** Nobody has heard centred bass, the presets
+  or the test on AirPods Pro 3 yet. That needs the elevated reinstall.
+
 ## 6. Security
 
 The details are in `SECURITY_REPORT.md`. Points specific to this work:
@@ -308,7 +431,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
 
 ## 7. Testing
 
-- **xUnit: 186 tests**, all passing. They cover:
+- **xUnit: 263 tests** (2026-12-07), all passing. They cover:
   - protocol parsing and the command builder;
   - the decoder and calibration;
   - the simulator pipeline and dropout and recovery states;
@@ -316,6 +439,9 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
     and address-policy cases;
   - loopback TCP sessions;
   - the AirPods-sensor provider;
+  - battery display filtering and saving;
+  - centred bass, the presets and the blind listening test (shared-state
+    fields, shuffle, scoring and reveal);
   - randomized robustness.
 - **CI** runs these plus the C++ engine tests, the driver build and
   pre-submission checks, CodeQL (C#, C/C++ and Microsoft's driver suites)
@@ -334,5 +460,5 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
 | The owner's organization and an EV certificate | Microsoft attestation signing (checklist in `driver/SIGNING.md`) |
 | Real AirPods Pro 3 | Decoder verification (`SSAP3-TransportProbe <address> Motion`); yaw sign; nod calibration on a real fit |
 | A companion app | iOS/macOS `CMHeadphoneMotionManager` sender, or a Linux BlueZ bridge; then the dual-connection test (§3.3) |
-| Reinstalling the new build | Listening test of the HRIR renderer on AirPods Pro 3 (§5.4) |
+| Reinstalling the new build | ~~Listening test of the HRIR renderer on AirPods Pro 3 (§5.4)~~ done 2026-11-14. Listening to centred bass, the presets and the blind test (§5.6–5.8) |
 | Engineering time | SOFA import in the offline converter, for other or personalised datasets (§5.4) |

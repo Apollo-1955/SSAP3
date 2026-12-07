@@ -99,6 +99,13 @@ check it.
 - The classic parametric renderer can be selected instead (shared record,
   offset 20). Both renderers run continuously, and a switch crossfades.
   Details: `docs/TECHNICAL_REPORT.md` §5.
+- Centred bass (engine 2.8.0, offset 52): an LR4 crossover sends the
+  direct path's mid to both ears below 60–160 Hz, with no room (§5.6).
+- Level match (offset 84, flag bit 0) for the blind listening test: the
+  engine K-weights five variants in parallel and turns the playing one down
+  to the quietest, never up. The app's `BlindListeningTest` chooses the
+  variant; `AirPodsService.SetListeningTestState` overrides the published
+  state without touching the saved settings (§5.8).
 - Filter updates crossfade within the block, and mode switches crossfade
   over 25 ms. Off is bit-exact. Non-finite input is sanitised and the output
   is limited.

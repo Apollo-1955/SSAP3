@@ -1,7 +1,7 @@
 # SSAP3 development status
 
 - **Branch:** `development/ssap3` (from `main` at `114143c`)
-- **Updated:** 2026-11-14
+- **Updated:** 2026-12-07
 
 ## Milestones
 
@@ -11,10 +11,10 @@
 | 2 | Project transformation (identity, security fixes, CI) | **Done.** CI builds and tests everything on every push (first all-green run: #4) |
 | 3 | Bluetooth and AAP | **Implemented and unit-tested.** Not hardware-verified (no signed driver) |
 | 4 | Motion streaming and quaternion head tracking | **Implemented and unit-tested.** Not hardware-verified |
-| 5 | Spatial engine | **Implemented:** measured-HRIR (MIT KEMAR) convolution with crossfaded updates and a fitted timbre correction; the classic parametric renderer is selectable; configurable stage and room. 2.6.0 was heard and judged worse; 2.7.0 (with the fixes) was heard and judged good (subjective listening test, Fixed mode). SOFA import not started |
+| 5 | Spatial engine | **Implemented:** measured-HRIR (MIT KEMAR) convolution with crossfaded updates and a fitted timbre correction; the classic parametric renderer is selectable; configurable stage and room. 2.6.0 was heard and judged worse; 2.7.0 (with the fixes) was heard and judged good (subjective listening test, Fixed mode). 2.8.0 adds centred bass, Punch/Immersive presets and a level-matched blind listening test (CI-tested, not yet heard). SOFA import not started |
 | 6 | Windows audio integration | **Partial:** opt-in Equalizer APO host with exact restore. Exclusive-mode detection not started |
 | 7 | AirPods controls | **Partial:** confirmed listening modes; conversation switching on AirPods speech notifications. Mic VAD not wired; AACP battery parsed |
-| 8 | App and tray | **Partial:** tray panel and a 5-tab settings window. Not the full 11-page app |
+| 8 | App and tray | **Partial:** tray panel and a 6-tab settings window (Listening test added in 2.8.0). Not the full 11-page app |
 | 9 | Installer, updater, uninstaller | **Implemented. Install executed** on this PC (2026-11-13 and 2026-11-14; a failed first attempt rolled back cleanly). Uninstall not yet run. No updater |
 | 10 | Security and hardware validation | **Partial:** see `SECURITY_REPORT.md` §6 |
 | 11 | Production release | **Blocked:** attestation signing, code-signing certificate, hardware validation |
@@ -39,6 +39,7 @@
 | `14d8a5a`–`62c6b78` | Engine 2.7.0 (stage EQ, Classic/Measured switch); installer waits for SSAP3 to exit; Measured judged good (runs #22–#23) |
 | `85f4495`–`3946d76` | Signing verification, EV-signing helper, driver protocol v4 (runs #27–#29) |
 | `0b4fc23`–`1a2ce63` | Temporary development signing for test-mode development PCs (runs #31–#35) |
+| `2a68412` | Engine 2.8.0: centred bass, Punch/Immersive presets, level-matched blind listening test (run #48) |
 
 ## Verification status
 
@@ -53,7 +54,7 @@ The status legend:
 | Area | Implemented | Tested (simulated) | Executed on this PC | Hardware-verified |
 | --- | --- | --- | --- | --- |
 | Managed build, 0 warnings, security analyzers | ✓ | n/a | ✓ | n/a |
-| Core tests (232 on this PC, 2026-12-06) | ✓ | ✓ | ✓ | — |
+| Core tests (263 on this PC, 2026-12-07) | ✓ | ✓ | ✓ | — |
 | Motion providers (AirPods sensors, companion, simulator) and tracking states | ✓ | ✓ (simulator end to end; companion over loopback TCP) | Installed with the 2026-11-14 build; not exercised with motion (no driver, no companion app) | — (no signed driver, no companion app) |
 | Pitch/roll nod calibration | ✓ | ✓ (arbitrary simulated mountings) | — | — |
 | Windows motion-access investigation | ✓ | n/a | ✓ (`--investigate`: no user-mode path; see `docs/TECHNICAL_REPORT.md` §2) | n/a |
@@ -65,6 +66,7 @@ The status legend:
 | Case battery saved as soon as it changes (`CaseBatterySaveGate`) | ✓ | ✓ (8 unit tests: first reading, repeats, level and charging changes, 5-minute refresh, clock moving backwards) | ✓ Installed 2026-12-07 00:02. With the buds in the open case, the live 90 % was written to `settings.json` at once (00:07:41), with the app still running. It survived the 00:33 reinstall (the panel showed "90%*" afterwards) | — (the case value is a 10 % step from an unverified sender) |
 | Spatial engine (C++) and its tests | ✓ | ✓ (CI run #4: `/W4 /WX` build, all tests pass) | ✗ (no MSVC locally) | — |
 | Measured-HRIR renderer (KEMAR table, offline converter, crossfaded updates) | ✓ | ✓ design checked offline (C# port on the generated table); **CI run #19: `/W4 /WX` build, CodeQL clean, all HRIR, click and real-time tests pass** (`docs/TECHNICAL_REPORT.md` §5.3) | ✓ engine 2.6.0 installed, then 2.7.0 (CI run #23 artifact, digest-verified; install log clean), 2026-11-14 | **Fixed mode ✓ (engine 2.7.0, 2026-11-14):** the user compared Measured and Classic on AirPods Pro 3 and found Measured good. The uncorrected 2.6.0 had been judged worse (thin bass, harsh or muffled tone, space felt wrong). This is a subjective listening test; head-tracked rendering is not verified (needs the signed driver) |
+| Centred bass, Punch/Immersive presets, blind listening test with engine level match (engine 2.8.0) | ✓ | ✓ 31 xUnit tests (shared-state fields, presets, shuffle, scoring, reveal). **CI run #48:** `/W4 /WX` build; crossover flat within 0.024 dB; a left-only 50 Hz tone's ear difference 0.20 → 0.0057; Off, Measured + bass and Classic level-matched within 0.012 dB, never louder; bit-exact Off afterwards; 1.8 % of one core | ✓ app built and tested here; **not installed yet** (needs the elevated reinstall) | — (not heard yet) |
 | Driver signing verification (`Test-Ssap3Driver.ps1`, Setup's signature rule, `Sign-AttestationCab.ps1`) | ✓ | ✓ CI: unsigned, tampered and spoofed-publisher packages; EV-helper rehearsal | ✓ on real Microsoft-signed catalogs on this PC (79 WHQL and 1 attestation accepted, 5 third-party refused; a one-bit change detected); health check on this PC: all security checks pass, driver not installed | — (no Microsoft-signed SSAP3 driver yet) |
 | Temporary development signing (`tools/dev/Ssap3DevSigning.ps1`): local certificate, signing, four-level verification, gated test mode, driver install and removal, tracking watcher | ✓ | **CI run #35: 93 checks.** These cover the full lifecycle on a throwaway runner certificate (`tools/dev/Test-DevSigning.ps1`). On a root-enumerated test device (no Bluetooth), the **kernel loaded the development-signed driver under test signing**, the device started, the control interface answered with protocol v4, and its access checks held. The driver was then removed cleanly | ✓ read-only checks, certificate round trip and watcher on this PC. Test mode is **blocked by Secure Boot** here, by design | — (needs a development PC with AirPods and Secure Boot off; `tools/dev/README.md`) |
 | Driver (C) | ✓ | protocol v4 after an independent review: compiles, links, passes InfVerif, the HVCI image checks, Microsoft's driver CodeQL suites and Inf2Cat; submission CAB built; signing-pipeline checks 16/16 (CI run #29). Loaded only on a CI test-mode runner, development-signed and without Bluetooth (CI run #35) | ✗ (no WDK locally) | — |
@@ -95,6 +97,7 @@ The status legend:
 | #29 | `b6a2acc` | **All jobs green.** Signing pipeline 16/16: unsigned, tampered and spoofed-publisher packages handled; EV helper refuses non-EV and signs in rehearsal; a real attestation-signed runner driver accepted (`docs/DRIVER_TEST_REPORT.md`). |
 | #31–#34 | `0b4fc23`–`10026c3` | Temporary development signing. Signing, verification, trust and the CI harness worked from #31. Fixes along the way:<br>- #31 showed that GitHub's runner image already runs in test mode with Secure Boot off, so the harness now tests the real install and a kernel load there;<br>- two PowerShell case-insensitive name collisions (`$stage`/`$Stage`, `$package`/`[string]$Package`);<br>- the watcher rejected an empty sample list. |
 | #35 | `255fc4e` | **All jobs green.** Development signing 93/93, including a kernel load of the development-signed driver on a root-enumerated test device: started, protocol v4, access checks enforced, then a clean removal (`docs/DRIVER_TEST_REPORT.md`, Test F). |
+| #48 | `2a68412` | **All jobs green** with engine 2.8.0, which compiled `/W4 /WX` at the first attempt. Results: crossover flat within 0.024 dB; a left-only 50 Hz tone's ear difference 0.20 → 0.0057; stage bass −0.46 dB with centred bass; level match Off −24.13, Measured + bass −24.12, Classic −24.13 dB (K-weighted), never louder; bit-exact Off after a test; earlier cue and tone measurements unchanged; 1.8 % of one core. 263 managed tests; CodeQL (C#, C/C++, driver) clean. |
 
 ## Blockers (need the maintainer)
 
@@ -133,6 +136,9 @@ The status legend:
    ~~Listening test on AirPods~~ **done 2026-11-14:** 2.6.0 was judged worse;
    2.7.0 with the stage EQ (Measured) was judged good. Still to do: SOFA
    import in the offline converter (ADR-5), with a fuzzed reader.
-5. Wire the microphone VAD (non-AirPods input), and add exclusive-mode
+5. Install engine 2.8.0 (elevated update), then listen: centred bass on and
+   off, the Punch and Immersive presets, and one blind test (Settings →
+   Listening test). Record the result here as a user report.
+6. Wire the microphone VAD (non-AirPods input), and add exclusive-mode
    bypass detection.
-6. Expand the app to the full multi-page window.
+7. Expand the app to the full multi-page window.

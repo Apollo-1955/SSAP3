@@ -2,6 +2,37 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Engine 2.8.0: centred bass, Punch and Immersive presets, and a blind
+  listening test.** These come from an AirPods Pro 3 listening guide the
+  owner provided. Details are in `docs/TECHNICAL_REPORT.md` §5.6–5.8.
+  - **Keep bass centred** (Settings → Soundstage, on by default at
+    120 Hz, 60–160 Hz). Below the crossover both ears get the same,
+    room-free bass from the direct path. Above it, the stage is unchanged.
+    The crossover is fourth-order Linkwitz-Riley, so the two halves sum
+    flat. Settings saved before 2.8.0 load with it on, so Fixed mode
+    sounds different until it is switched off.
+  - **Punch** (±30°, 1 m, room 0.2, bass centred below 120 Hz) and
+    **Immersive** (±45°, 1.5 m, +10°, full room, below 100 Hz) presets.
+    They set the existing controls and keep the chosen renderer. Their
+    values follow common mixing practice and have not been listened to yet.
+  - **Listening test** (new Settings tab). Pick 2–5 of: Off, or Fixed with
+    Measured or Classic, each with or without centred bass. SSAP3 shuffles
+    them behind letters, and you score each letter on the guide's 12-row
+    scorecard. Reveal locks the scores and saves them on this PC
+    (`%LocalAppData%\SSAP3\ListeningTests`). The test never changes your
+    saved settings. Head tracked is not offered.
+  - **Level match in the engine.** While a test runs, the engine measures
+    the K-weighted (ITU-R BS.1770) loudness of all five variants at once.
+    It turns the one playing down to the quietest, and never turns
+    anything up. Off returns to bit-exact pass-through when the test ends.
+  - **Shared state v2 stays 96 bytes.** Offset 52 is now the bass
+    crossover (0 = off) and offset 84 the flags (bit 0 = level match).
+    Older apps wrote 0 to both. Any other value rejects the record.
+  - 31 new xUnit tests (263), plus new engine smoke tests: crossover
+    flatness, a one-sided 50 Hz tone reaching both ears equally, stage
+    limits, no click on toggling, rejection of bad values, the level
+    match, and bit-exact Off after a test.
+  - Not verified by listening yet (needs the elevated reinstall).
 - **Setup can remove its registry key without write access to
   `HKLM\SOFTWARE`.** Two updates on the user's PC (2026-12-06 23:49 and
   2026-12-07 00:02) logged "Could not revert step 2 (RegistryValue):
