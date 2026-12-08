@@ -2,6 +2,31 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Unprocessed baseline and research (no engine change).** With 2.10.0
+  installed the owner reported "Off still is better", and asked for
+  research and a verified unprocessed baseline before any further DSP
+  change.
+  - New `docs/BASELINE_REPORT.md`:
+    - the real chain;
+    - Off bit-exact;
+    - every module alone and removed;
+    - tone, transients, mono fold-down, interaural cues, latency, group
+      delay, THD+N and CPU;
+    - a change log against the baseline;
+    - candidates for the next change.
+  - New `docs/APPLE_SPATIAL_AUDIO_RESEARCH.md`: what Apple, Dolby,
+    reviewers and listening studies say, with every item labelled, and a
+    pipeline diagram.
+  - PunchLab `baseline` and `response` modes (`Baseline.cs`).
+  - Findings:
+    - Equalizer APO's stock −6 dB and sub-bass boost apply to Off too;
+    - the stage turns stereo bass to mono (interaural coherence near 1
+      below 125 Hz, against about 0.1 for Off);
+    - centred bass costs 0.8 dB of crest factor and adds 4.4 ms of bass
+      group delay;
+    - voice focus costs 1.3 dB of presence on the test music;
+    - the stage loses about 8 dB above 18 kHz.
+
 - **Engine 2.10.0: Match tone, and a higher limiter ceiling.** With 2.9.0
   the owner still found that "Off still sounds more punchy and overall sounds
   better". Measured cause: through the virtual speaker pair, centred sound

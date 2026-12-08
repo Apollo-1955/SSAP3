@@ -767,6 +767,34 @@ Installed 2026-12-08 14:19 with a clean update log.
 the owner to judge. The remaining 1–1.5 dB above 2 kHz is the stage's own
 timbre (the HRIR comb and the room), which match tone does not change.
 
+### 5.14 Unprocessed baseline and research (2026-12-08)
+
+**User report (engine 2.10.0 installed):** "Off still is better". The owner
+then asked for research into Apple's Spatial Audio and an unprocessed-audio
+baseline before any further DSP change. Details are in
+`docs/BASELINE_REPORT.md` and `docs/APPLE_SPATIAL_AUDIO_RESEARCH.md`.
+
+- **The real chain's Off is not unprocessed.** Equalizer APO's stock lines
+  (−6 dB preamp, then `example.txt`: +4 dB at 20 Hz and +2 dB at 45 Hz) run
+  at post-mix before the engine, in every mode. The endpoint is 48 kHz,
+  16-bit.
+- **Inside the engine, Off is bit-exact** (largest difference 0.0 on four
+  signals).
+- **Fixed against Off, after 2.10.0 (Simulated):**
+  - loudness 0.0 LU and broad tone within about ±1.7 dB;
+  - crest factor −1.5 dB and kick click −1.6 dB;
+  - L − R bass −13 to −47 dB below 125 Hz;
+  - interaural coherence 0.93–1.00 below 125 Hz for uncorrelated input
+    (Off about 0.1);
+  - bass group delay 7.6 ms at 60 Hz (4.4 ms of it from centred bass);
+  - 18–23.5 kHz about −8 dB;
+  - make-up gain modulation at −65 to −73 dB THD+N.
+- **Research:** listening studies and reviews often prefer plain stereo to
+  binaural renders, Apple's Spatialize Stereo included. Head tracking, which
+  this PC cannot provide, is the main driver of preference.
+- The candidates for the next change are in the baseline report, §8. None
+  is built.
+
 ## 6. Security
 
 The details are in `SECURITY_REPORT.md`. Points specific to this work:

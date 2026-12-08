@@ -18,6 +18,17 @@ PunchLab modes:
 - `adaptive`: match tone (engine 2.10.0) replayed in C# ahead of a 2.9.0
   render, the output stage replayed with several limiter ceilings and
   releases, and the quantities `spatializer_smoke.cpp` checks.
+- `baseline [state file]` (`Baseline.cs`): the unprocessed input as the
+  reference. It checks that Off is bit-exact, then measures Fixed, the bare
+  renderer plus each module, Fixed minus each module, Classic and Original:
+  BS.1770 integrated loudness, 4× true peak, crest factor, clipped samples,
+  six tone bands, kick click, punch, L/R correlation, mono fold-down (all and
+  above 2 kHz), limiter gain reduction, drum direct-to-tail, per-octave
+  response to centred, one-sided, side and uncorrelated noise, ILD and IACC
+  per octave, impulse onset, ITD and group delay, THD+N at 60 Hz and 1 kHz,
+  and CPU. With a state file (e.g. a copy of the saved record) "your
+  settings" are read from it; the engine still reads only the private file.
+  `docs/BASELINE_REPORT.md` holds the results.
 
 Simulated input only. These measure the engine, not what anyone hears.
 
@@ -28,6 +39,7 @@ $env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" tone
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" adaptive
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" baseline "$env:TEMP\saved-record.bin"
 dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h
 dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h 30,60,90 -30,0,30
 ```
