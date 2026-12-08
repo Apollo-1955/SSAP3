@@ -642,6 +642,51 @@ pretend otherwise:
   float in Equalizer APO, post-mix, and has no control over the codec or
   the earbuds' drivers.
 
+### 5.12 Listening result for 2.9.0, and centred bass build-up
+
+**User report (2026-12-08):** with 2.9.0 installed, at the default stage and
+with both new features on, the owner found that "Off still sounds more punchy
+and overall sounds better than the fixed soundstage".
+
+**Measured on this PC.** `tools/dev/EngineLab/PunchLab` loads the installed
+DLL (SHA-256 `F726BB4A…`) with a private state file and renders synthetic test
+music (kick, snare, hi-hats, bass line, a sung vowel, a hard-left arpeggio, a
+wide pad). Relative to Off, at matched loudness:
+
+| | Sub | Bass | Low-mid | Mid | Presence | Air | Kick click |
+|---|---|---|---|---|---|---|---|
+| Fixed, the owner's settings | +0.2 | +0.2 | −1.7 | −2.9 | −3.6 | −4.2 | −4.3 |
+| Room 0 | +0.1 | +0.2 | −1.8 | −3.4 | −3.9 | −4.4 | −4.5 |
+
+- The room is not the cause.
+- The limiter takes about 1.1 dB off kick peaks, and only on a mastering-limited
+  copy (−9 LUFS).
+- The cause shows with noise, with make-up and voice focus off:
+  - **centred noise (L = R) comes out 3.0 dB hotter below 250 Hz than one-sided
+    or uncorrelated noise**;
+  - those two are flat within about 1.5 dB.
+
+**Why.** Each ear hears both virtual speakers. For a centred signal the two
+arrivals add as amplitudes, |Hn + Hf|², which at low frequency, where Hn ≈ Hf,
+is twice their power sum. Above a corner set by the interaural delay they drift
+out of phase and average to the power sum. `StageEq.Fit` flattens the power sum
+(|Hn|² + |Hf|²)/2, which is right only for uncorrelated sound. Music's low end
+is almost all centred, so Match loudness keeps the bass at Off's level and
+leaves everything above about 800 Hz 3–4 dB down.
+
+`tools/dev/EngineLab/MidModel` computes the build-up from the HRIR table:
+- −3.0 dB at low frequency for every azimuth from 10° to 90°;
+- fitted within 0.09–0.18 dB by a −3 dB low shelf, Q about 0.65, at
+  455 / (θ + sin θ) Hz (436 Hz at 30°).
+
+Applying that shelf to the input's mid ahead of the engine changes the table
+above to: mid −0.2, presence −0.7, air −1.4, kick click −1.5 dB; bass +0.1 dB.
+
+That fixed shelf would also cut one-sided and wide bass by 3 dB: at low
+frequency the pair turns everything into mid. A fix should therefore scale the
+cut by how correlated the bass is: gain 1/√(1 + s), with
+s = 2⟨LR⟩ / (⟨LL⟩ + ⟨RR⟩) below the corner. **Not built yet.**
+
 ## 6. Security
 
 The details are in `SECURITY_REPORT.md`. Points specific to this work:

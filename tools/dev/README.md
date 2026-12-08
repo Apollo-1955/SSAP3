@@ -1,5 +1,9 @@
 # SSAP3 developer tools
 
+- `EngineLab/`: measures a CI-built spatial engine DLL offline on this PC (tone, punch, limiter), with a private state file. See `EngineLab/README.md`.
+- `Get-SpatialEngineArtifact.ps1`: digest-checks and unpacks the CI engine artifact.
+- Driver signing tools: below.
+
 > [!CAUTION]
 > The driver-signing tools are **for a dedicated development PC only**.
 > They are not part of SSAP3 Setup, Setup never loads them, and production

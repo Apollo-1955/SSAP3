@@ -1,0 +1,37 @@
+# Engine lab: measure the real spatial engine on this PC
+
+There is no local C++ compiler, so the engine is built in CI. These two .NET 8
+console programs measure what a built `SSAP3Spatializer.dll` does to sound,
+without an audio device and without touching the live system.
+
+| Program | What it does |
+|---|---|
+| `PunchLab` | Loads the DLL like Equalizer APO's VST host does, gives it a **private state file** through `SSAP3_SPATIAL_STATE_PATH` (as the smoke test does), and renders synthetic test music in 480-sample blocks at 48 kHz. Reports, relative to Off: loudness, peak, six tone bands, kick level and attack click, a punch measure, the limiter's gain reduction, and the direct-to-tail ratio of drum hits |
+| `MidModel` | Reads `ssap3_hrir_data.h` and computes how much louder a centred sound is than a wide one through the speaker pair, per frequency and azimuth, then fits a low shelf to it |
+
+Simulated input only. These measure the engine, not what anyone hears.
+
+## Run
+
+```powershell
+$env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab"
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" tone
+dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h
+```
+
+- The DLL is the CI artifact that `Get-SpatialEngineArtifact.ps1` unpacked and
+  digest-checked. PunchLab prints the first 8 hex digits of its SHA-256.
+- PunchLab loads the DLL into its own process. Run it only on an engine built by
+  this repository's CI.
+- The state record layout is `ssap3_shared_state.h`. The `AEffect` offsets
+  (x64) are `vst2_abi.h`: dispatcher at 8, processReplacing at 120.
+
+## What it found (2026-12-08, engine 2.9.0)
+
+Through the speaker pair, a centred sound has about 3 dB more bass than a wide
+one, because the near and far arrivals add as amplitudes below a corner of about
+455 / (θ + sin θ) Hz. The stage EQ flattens the pair's power response instead.
+With Match loudness on, the test music's bass stays at Off's level, and
+everything above about 800 Hz is 3–4 dB below Off. Details are in
+`docs/TECHNICAL_REPORT.md` §5.12.
