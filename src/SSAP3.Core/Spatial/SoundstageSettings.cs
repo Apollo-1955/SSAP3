@@ -84,6 +84,16 @@ public sealed record SoundstageSettings
     /// </summary>
     public bool MatchTone { get; init; } = true;
 
+    /// <summary>
+    /// Either renderer: below 250 Hz plays the input's own stereo bass, as Off
+    /// plays it, and the stage above it (engine 2.11.0). A virtual speaker pair
+    /// makes the bass almost the same at both ears; this keeps Off's bass width,
+    /// side bass and punch. Applies only with <see cref="MatchLoudness"/>, and
+    /// while it is on <see cref="KeepBassCentred"/> has no effect. On by default;
+    /// settings saved before it existed load with it on.
+    /// </summary>
+    public bool KeepOffBass { get; init; } = true;
+
     /// <summary>The value the engine receives at offset 52: 0 when bass is not centred.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public float EngineBassCrossoverHz => KeepBassCentred ? BassCrossoverHz : 0f;
@@ -102,6 +112,7 @@ public sealed record SoundstageSettings
         MatchLoudness = MatchLoudness,
         VoiceFocus = VoiceFocus,
         MatchTone = MatchTone,
+        KeepOffBass = KeepOffBass,
     };
 
     private static float Clamp(float value, float minimum, float maximum, float fallback) =>
@@ -161,9 +172,9 @@ public static class SoundstagePresets
     /// Classic renderer reproduces it; the engine's smoke test compares the two
     /// against a copy of the upstream code. Unlike the other presets this one
     /// also selects the renderer, because the original only had that one.
-    /// It also turns off match loudness and voice focus (engine 2.9.0) and
-    /// match tone (engine 2.10.0), which upstream did not have, so the output
-    /// is upstream's, level included.
+    /// It also turns off match loudness and voice focus (engine 2.9.0), match
+    /// tone (engine 2.10.0) and keep Off's bass (engine 2.11.0), which upstream
+    /// did not have, so the output is upstream's, level included.
     /// The crossover setting is kept for when centred bass is switched back on.
     /// </summary>
     public static SoundstageSettings Original(SoundstageSettings current) => (current ?? SoundstageSettings.Default) with
@@ -178,5 +189,6 @@ public static class SoundstagePresets
         MatchLoudness = false,
         VoiceFocus = false,
         MatchTone = false,
+        KeepOffBass = false,
     };
 }

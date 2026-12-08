@@ -105,12 +105,11 @@ public partial class SettingsWindow : Window
         RendererClassicRadio.IsChecked = stage.Renderer == SpatialRenderer.Classic;
         BassCentredCheck.IsChecked = stage.KeepBassCentred;
         CrossoverSlider.Value = stage.BassCrossoverHz;
-        CrossoverSlider.IsEnabled = stage.KeepBassCentred;
         MatchLoudnessCheck.IsChecked = stage.MatchLoudness;
         VoiceFocusCheck.IsChecked = stage.VoiceFocus;
-        VoiceFocusCheck.IsEnabled = stage.Renderer == SpatialRenderer.Measured;
         MatchToneCheck.IsChecked = stage.MatchTone;
-        MatchToneCheck.IsEnabled = stage.Renderer == SpatialRenderer.Measured;
+        KeepOffBassCheck.IsChecked = stage.KeepOffBass;
+        UpdateStageControlsEnabled(stage);
         HeadTrackingCheck.IsChecked = settings.HeadTrackingEnabled;
         DriftCheck.IsChecked = settings.DriftCorrection;
         InvertYawCheck.IsChecked = settings.InvertYaw;
@@ -139,7 +138,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _owner.Settings.Soundstage = new SoundstageSettings
+        var stage = new SoundstageSettings
         {
             SpeakerAzimuthDegrees = (float)AzimuthSlider.Value,
             SpeakerDistanceMeters = (float)DistanceSlider.Value,
@@ -152,14 +151,30 @@ public partial class SettingsWindow : Window
             MatchLoudness = MatchLoudnessCheck.IsChecked == true,
             VoiceFocus = VoiceFocusCheck.IsChecked == true,
             MatchTone = MatchToneCheck.IsChecked == true,
+            KeepOffBass = KeepOffBassCheck.IsChecked == true,
         }.Sanitized();
-        CrossoverSlider.IsEnabled = BassCentredCheck.IsChecked == true;
-        VoiceFocusCheck.IsEnabled = RendererClassicRadio.IsChecked != true;
-        MatchToneCheck.IsEnabled = RendererClassicRadio.IsChecked != true;
+        _owner.Settings.Soundstage = stage;
+        UpdateStageControlsEnabled(stage);
         _owner.ApplySettings();
         UpdateLabels();
         DrawRoom(_owner.LatestSnapshot?.Pose.YawDegrees ?? 0f);
         PlayCurrentLetter();
+    }
+
+    /// <summary>
+    /// Greys out what the engine would ignore: voice focus and match tone on Classic,
+    /// keep Off's bass without match loudness, and centred bass while Off's bass is kept.
+    /// Only IsEnabled changes, so no Click fires and the saved values stay as they are.
+    /// </summary>
+    private void UpdateStageControlsEnabled(SoundstageSettings stage)
+    {
+        var measured = stage.Renderer == SpatialRenderer.Measured;
+        var keepingOffBass = stage.KeepOffBass && stage.MatchLoudness;
+        VoiceFocusCheck.IsEnabled = measured;
+        MatchToneCheck.IsEnabled = measured;
+        KeepOffBassCheck.IsEnabled = stage.MatchLoudness;
+        BassCentredCheck.IsEnabled = !keepingOffBass;
+        CrossoverSlider.IsEnabled = stage.KeepBassCentred && !keepingOffBass;
     }
 
     private void RestoreStage_OnClick(object sender, RoutedEventArgs e) => ApplyPreset(SoundstageSettings.Default);

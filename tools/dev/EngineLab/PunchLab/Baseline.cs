@@ -254,7 +254,7 @@ static class Baseline
         return 10 * Math.Log10(e + 1e-30);
     }
 
-    static float[][] Noise(string kind, double seconds, int seed, float amplitude, bool pink = false)
+    internal static float[][] Noise(string kind, double seconds, int seed, float amplitude, bool pink = false)
     {
         int n = (int)(seconds * Rate) / 480 * 480;
         var rng = new Random(seed);
@@ -281,7 +281,7 @@ static class Baseline
         return new[] { l, r };
     }
 
-    static double[] Filter(float[] x, double lo, double hi)
+    internal static double[] Filter(float[] x, double lo, double hi)
     {
         var f = new List<Biquad>();
         if (lo > 0) { f.Add(Biquad.Make("hp", lo, 0.5412)); f.Add(Biquad.Make("hp", lo, 1.3066)); }
@@ -297,7 +297,7 @@ static class Baseline
     }
 
     // Octave-band energy from `from` seconds; channel -1 = both.
-    static double BandDb(float[][] x, double centre, double from, int channel)
+    internal static double BandDb(float[][] x, double centre, double from, int channel)
     {
         double lo = centre / Math.Sqrt(2), hi = Math.Min(centre * Math.Sqrt(2), 20000);
         int start = (int)(from * Rate);
@@ -311,7 +311,7 @@ static class Baseline
         return 10 * Math.Log10(e + 1e-30);
     }
 
-    static double Iacc(float[][] x, double centre, double from)
+    internal static double Iacc(float[][] x, double centre, double from)
     {
         double lo = centre / Math.Sqrt(2), hi = Math.Min(centre * Math.Sqrt(2), 20000);
         var a = Filter(x[0], lo, hi);
@@ -330,7 +330,7 @@ static class Baseline
         return best / Math.Sqrt(ea * eb);
     }
 
-    static double MonoDb(float[][] x, double from, double above)
+    internal static double MonoDb(float[][] x, double from, double above)
     {
         var l = above > 0 ? Filter(x[0], above, 0) : x[0].Select(v => (double)v).ToArray();
         var r = above > 0 ? Filter(x[1], above, 0) : x[1].Select(v => (double)v).ToArray();
@@ -339,7 +339,7 @@ static class Baseline
         return 10 * Math.Log10((mono + 1e-30) / (stereo + 1e-30));
     }
 
-    static double Crest(float[][] x, double from)
+    internal static double Crest(float[][] x, double from)
     {
         double peak = 0, e = 0;
         int n = 0;
@@ -350,7 +350,7 @@ static class Baseline
     static int Clips(float[][] x) => x.Sum(ch => ch.Count(v => Math.Abs(v) > 1f));
 
     // BS.1770-4 integrated loudness at 48 kHz: K-weighting, 400 ms blocks every 100 ms, -70 LUFS and -10 LU gates.
-    static double Lufs(float[][] x, double from)
+    internal static double Lufs(float[][] x, double from)
     {
         int start = (int)(from * Rate), block = Rate * 4 / 10, hop = Rate / 10;
         var z = new List<double[]>();
@@ -378,7 +378,7 @@ static class Baseline
     }
 
     // 4x oversampled peak (Hann-windowed sinc, 64 taps), as BS.1770 true peak approximately.
-    static double TruePeakDb(float[][] x, double from)
+    internal static double TruePeakDb(float[][] x, double from)
     {
         const int up = 4, taps = 64;
         var h = new double[taps];
@@ -421,7 +421,7 @@ static class Baseline
         return best;
     }
 
-    static int Onset(float[] h)
+    internal static int Onset(float[] h)
     {
         double limit = 0.1 * Math.Abs(h[Peak(h)]);
         for (int i = 0; i < h.Length; i++) if (Math.Abs(h[i]) >= limit) return i;
@@ -477,7 +477,7 @@ static class Baseline
     }
 
     // Group delay -dphi/domega from the impulse response's spectrum, averaged over +-2 bins.
-    static double GroupDelayMs(float[] h, double f)
+    internal static double GroupDelayMs(float[] h, double f)
     {
         var spectrum = Fft(h.Select(v => (double)v).ToArray());
         int n = spectrum.Length, k = (int)Math.Round(f * n / Rate);

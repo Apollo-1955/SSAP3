@@ -74,8 +74,12 @@ constexpr std::uint32_t kStateFlagVoiceFocus = 4u;
 // the virtual speaker pair back out (up to -3 dB below about 440 Hz at
 // +-30 degrees, as much as the bass is common to both channels).
 constexpr std::uint32_t kStateFlagMatchTone = 8u;
+// Engine 2.11.0, either renderer: below 250 Hz play the input's own stereo
+// bass (Off's), the stage above it. Needs kStateFlagMatchLoudness; ignored
+// without it and while kStateFlagLevelMatch is set.
+constexpr std::uint32_t kStateFlagKeepBass = 16u;
 constexpr std::uint32_t kKnownStateFlags =
-    kStateFlagLevelMatch | kStateFlagMatchLoudness | kStateFlagVoiceFocus | kStateFlagMatchTone;
+    kStateFlagLevelMatch | kStateFlagMatchLoudness | kStateFlagVoiceFocus | kStateFlagMatchTone | kStateFlagKeepBass;
 
 struct SharedStateV2
 {

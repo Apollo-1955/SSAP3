@@ -1081,7 +1081,7 @@ int wmain(int argc, wchar_t** argv)
             const Buffers badOutput = Render(entry, badBass, input);
             Require(badOutput[0] == input[0] && badOutput[1] == input[1], "An invalid bass crossover was not rejected.");
         }
-        for (const std::uint32_t bad : {16u, 0x80000000u, 0xFFFFFFFFu})
+        for (const std::uint32_t bad : {32u, 0x80000000u, 0xFFFFFFFFu})
         {
             StateRequest badFlags = fixed;
             badFlags.flags = bad;
@@ -1253,10 +1253,11 @@ int wmain(int argc, wchar_t** argv)
             Require(makeupLoudPeak > 0.944, ceilingMessage.c_str());
 
             StateRequest offLouder = off;
-            offLouder.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagVoiceFocus | ssap3::kStateFlagMatchTone;
+            offLouder.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagVoiceFocus | ssap3::kStateFlagMatchTone |
+                ssap3::kStateFlagKeepBass;
             const Buffers offOutput = Render(entry, offLouder, noise);
             Require(offOutput[0] == noise[0] && offOutput[1] == noise[1],
-                "Off is not bit-exact with match loudness, voice focus and match tone selected.");
+                "Off is not bit-exact with match loudness, voice focus, match tone and keep Off's bass selected.");
 
             // Fixed with match loudness, then Off: bit-exact again after the fade.
             const Buffers backToOff = Stream(entry, noise, block, [&](std::int32_t index) { return index < 200 ? louder : off; });
@@ -1436,6 +1437,115 @@ int wmain(int argc, wchar_t** argv)
                 "Switching match tone produced a step (click).");
         }
 
+        // ---- Keep Off's bass (engine 2.11.0) ----
+        // Below the 250 Hz split the output is the input's own bass, as Off
+        // plays it: a side (L = -R) bass keeps its level instead of
+        // cancelling at the ears, a one-sided bass stays on its side, and
+        // steady tones keep the input's level across the split (the make-up
+        // then matches each tone, so what is left is how flat the two halves
+        // sum). Far above the split nothing changes. It needs match loudness
+        // and is ignored without it and in a level-matched test; Off stays
+        // bit-exact (checked with the match-loudness tests) and switching it
+        // does not click.
+        double keepSideOff = 0.0;
+        double keepSideOn = 0.0;
+        double keepCrosstalkOff = 0.0;
+        double keepCrosstalkOn = 0.0;
+        double keepWorstCentred = 0.0;
+        double keepWorstOneSided = 0.0;
+        double keepHighChange = 0.0;
+        {
+            StateRequest louder = fixed;
+            louder.flags = ssap3::kStateFlagMatchLoudness;
+            StateRequest kept = louder;
+            kept.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagKeepBass;
+
+            keepSideOff = SineGainDb(entry, louder, 50.0, 0.2f, -0.2f);
+            keepSideOn = SineGainDb(entry, kept, 50.0, 0.2f, -0.2f);
+            const std::string side = "Keep Off's bass: a side (L = -R) 50 Hz tone is not within 0.5 dB of the input (" +
+                std::to_string(keepSideOn) + " dB), or the stage alone does not cancel it by 3 dB (" + std::to_string(keepSideOff) + " dB).";
+            Require(std::abs(keepSideOn) < 0.5 && keepSideOff < -3.0, side.c_str());
+
+            // Far ear over near ear for a 50 Hz tone on the left channel only.
+            const auto crosstalkDb = [&entry](StateRequest request)
+            {
+                request.roomMix = 0.0f;
+                constexpr std::int32_t block = 256;
+                constexpr std::int32_t frames = block * 200;
+                const Buffers tone = MakeSine(frames, 50.0, 0.2f, 0.0f);
+                const Buffers output = Stream(entry, tone, block, [&request](std::int32_t) { return request; });
+                const auto from = static_cast<std::size_t>(frames) / 2;
+                const double nearEar = ChannelRms(output[0], from, static_cast<std::size_t>(frames));
+                const double farEar = ChannelRms(output[1], from, static_cast<std::size_t>(frames));
+                return 20.0 * std::log10(std::max(farEar, 1.0e-12) / std::max(nearEar, 1.0e-12));
+            };
+            keepCrosstalkOff = crosstalkDb(louder);
+            keepCrosstalkOn = crosstalkDb(kept);
+            const std::string crosstalk = "Keep Off's bass: a one-sided 50 Hz tone reaches the other ear at " + std::to_string(keepCrosstalkOn) +
+                " dB (want below -25 dB; the stage alone: " + std::to_string(keepCrosstalkOff) + " dB, want above -3 dB).";
+            Require(keepCrosstalkOn < -25.0 && keepCrosstalkOff > -3.0, crosstalk.c_str());
+
+            for (const double frequency : {50.0, 100.0, 160.0, 200.0, 250.0, 315.0, 400.0, 630.0, 1000.0})
+            {
+                keepWorstCentred = std::max(keepWorstCentred, std::abs(SineGainDb(entry, kept, frequency, 0.2f, 0.2f)));
+                keepWorstOneSided = std::max(keepWorstOneSided, std::abs(SineGainDb(entry, kept, frequency, 0.2f, 0.0f)));
+            }
+            const std::string flat = "Keep Off's bass: across the split (50 Hz-1 kHz) a centred tone is " + std::to_string(keepWorstCentred) +
+                " dB from the input (want below 1 dB) and a one-sided tone " + std::to_string(keepWorstOneSided) + " dB (want below 1.5 dB).";
+            Require(keepWorstCentred < 1.0 && keepWorstOneSided < 1.5, flat.c_str());
+
+            keepHighChange = SineGainDb(entry, kept, 3000.0, 0.2f, 0.2f) - SineGainDb(entry, louder, 3000.0, 0.2f, 0.2f);
+            const std::string high = "Keep Off's bass changed a centred 3 kHz tone by 0.2 dB or more: " + std::to_string(keepHighChange) + " dB.";
+            Require(std::abs(keepHighChange) < 0.2, high.c_str());
+
+            // Ignored without match loudness, and in a level-matched test.
+            constexpr std::int32_t block = 480;
+            const Buffers wide = MakeNoise(48000 * 2, 0.1f);
+            StateRequest keepOnly = fixed;
+            keepOnly.flags = ssap3::kStateFlagKeepBass;
+            const Buffers plainOutput = Stream(entry, wide, block, [&fixed](std::int32_t) { return fixed; });
+            const Buffers keepOnlyOutput = Stream(entry, wide, block, [&keepOnly](std::int32_t) { return keepOnly; });
+            Require(plainOutput[0] == keepOnlyOutput[0] && plainOutput[1] == keepOnlyOutput[1],
+                "Keep Off's bass changed the output without match loudness.");
+            StateRequest matchedOnly = bassOn;
+            matchedOnly.flags = ssap3::kStateFlagLevelMatch;
+            StateRequest matchedKept = matchedOnly;
+            matchedKept.flags = ssap3::kStateFlagLevelMatch | ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagKeepBass;
+            const Buffers matchedOutput = Stream(entry, wide, block, [&matchedOnly](std::int32_t) { return matchedOnly; });
+            const Buffers matchedKeptOutput = Stream(entry, wide, block, [&matchedKept](std::int32_t) { return matchedKept; });
+            Require(matchedOutput[0] == matchedKeptOutput[0] && matchedOutput[1] == matchedKeptOutput[1],
+                "Keep Off's bass changed the output of a level-matched listening test.");
+
+            // Switching it fades (no click), on tones with a side bass below the split.
+            constexpr std::int32_t toggleBlock = 256;
+            StateRequest still = louder;
+            still.roomMix = 0.0f;
+            Buffers tones = MakeTones(toggleBlock * 96);
+            for (std::size_t frame = 0; frame < tones[0].size(); ++frame)
+            {
+                const double bass = std::sin(2.0 * 3.141592653589793 * 75.0 * static_cast<double>(frame) / 48000.0);
+                tones[0][frame] = 0.5f * tones[0][frame] + static_cast<float>(0.15 * bass);
+                tones[1][frame] = 0.5f * tones[1][frame] - static_cast<float>(0.12 * bass);
+            }
+            float baseline = 0.0f;
+            for (const std::uint32_t flags : {ssap3::kStateFlagMatchLoudness, ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagKeepBass})
+            {
+                still.flags = flags;
+                const Buffers output = Stream(entry, tones, toggleBlock, [&still](std::int32_t) { return still; });
+                baseline = std::max(baseline, MaxStepBoth(output, static_cast<std::size_t>(toggleBlock) * 16));
+            }
+            StateRequest switching = still;
+            const Buffers switched = Stream(entry, tones, toggleBlock, [&switching](std::int32_t index)
+            {
+                switching.flags = (index / 32) % 2 == 0 ? ssap3::kStateFlagMatchLoudness
+                                                        : ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagKeepBass;
+                return switching;
+            });
+            Require(AllFinite(switched), "Switching keep Off's bass produced non-finite output.");
+            Require(MaxStepBoth(switched, static_cast<std::size_t>(toggleBlock) * 16) < baseline * 1.3f,
+                "Switching keep Off's bass produced a step (click).");
+        }
+
         // Real-time headroom: 10 s at 48 kHz in 10 ms blocks with the head
         // turning continuously (filters rebuilt and crossfaded every block),
         // centred bass on and the level match running (the heaviest case).
@@ -1503,7 +1613,10 @@ int wmain(int argc, wchar_t** argv)
                   << std::endl
                   << "Match tone: centred minus one-sided at 60 Hz off=" << toneExcessOff << " dB, on=" << toneExcessOn
                   << " dB (worst of 4 stages and 300 Hz: " << toneWorstOn << " dB); centred 3 kHz change=" << toneHighChange
-                  << " dB; uncorrelated change=" << toneUncorrelatedChange << std::endl;
+                  << " dB; uncorrelated change=" << toneUncorrelatedChange << std::endl
+                  << "Keep Off's bass: side 50 Hz off=" << keepSideOff << " dB, on=" << keepSideOn << " dB; one-sided 50 Hz far ear off="
+                  << keepCrosstalkOff << " dB, on=" << keepCrosstalkOn << " dB; worst across the split centred=" << keepWorstCentred
+                  << " dB, one-sided=" << keepWorstOneSided << " dB; centred 3 kHz change=" << keepHighChange << " dB" << std::endl;
         return 0;
     }
     catch (const std::exception& exception)

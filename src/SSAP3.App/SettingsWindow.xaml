@@ -100,8 +100,10 @@
                                       Content="Match Off's loudness: bring the stage up to the level of the unprocessed sound, with a peak limiter" />
                             <CheckBox x:Name="VoiceFocusCheck" Margin="0,0,0,4" Click="Renderer_OnChanged"
                                       Content="Voice focus (Measured): play the centre of the mix from a virtual speaker straight ahead" />
-                            <CheckBox x:Name="MatchToneCheck" Margin="0,0,0,8" Click="Renderer_OnChanged"
+                            <CheckBox x:Name="MatchToneCheck" Margin="0,0,0,4" Click="Renderer_OnChanged"
                                       Content="Match Off's tone (Measured): take out the extra bass the speaker pair gives centred sound" />
+                            <CheckBox x:Name="KeepOffBassCheck" Margin="0,0,0,8" Click="Renderer_OnChanged"
+                                      Content="Keep Off's bass: below 250 Hz play the music's own stereo bass, the stage above it (needs Match Off's loudness)" />
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Punch" Style="{StaticResource QuietButtonStyle}" Margin="0,0,8,0" Click="PunchPreset_OnClick"
                                         ToolTip="Close and dry: ±30° at 1 m, little room, bass centred below 120 Hz. Keeps your renderer." />
@@ -123,6 +125,8 @@
                                Text="Voice focus: a vocal mixed to the centre normally reaches you from both virtual speakers at once, which blurs it slightly and dips the upper midrange. With voice focus the part of the sound that is the same in both channels, above about 700 Hz, comes from one virtual speaker straight ahead instead, as a centre speaker does in a cinema. Bass and anything panned to one side are not changed. It applies to the Measured renderer only." />
                     <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
                                Text="Match Off's tone: at low frequencies both of your ears hear the two virtual speakers almost in step, so a centred sound such as a kick, a bass line or a vocal adds up about 3 dB louder in the bass than sound panned to one side. Without a correction the stage sounds heavier and darker than Off once the loudness is matched. This measures how much of the bass is the same in both channels and takes that build-up back out, below about 440 Hz at ±30°. Bass on one side or spread wide is not changed. It applies to the Measured renderer only; turn it off to compare." />
+                    <TextBlock Style="{StaticResource Note}" Margin="0,0,0,8"
+                               Text="Keep Off's bass: two virtual speakers reach both of your ears at low frequencies, so the stage makes the bass almost the same in each ear, where Off keeps the bass's own stereo width and its attack. With this on, everything below 250 Hz is the music as it comes in, untouched, and only the sound above 250 Hz goes through the stage, raised to Off's loudness. Keep bass centred has no effect while it is on. It needs Match Off's loudness, and a listening test does not use it, because the test sets the levels itself." />
                     <TextBlock Style="{StaticResource Note}"
                                Text="Presets are starting points from common mixing practice, not measured optima. Punch keeps the room low because reflections arriving after a hit soften its attack. Immersive moves the speakers wider and further away with the full room, so it also sounds quieter. Compare them in the Listening test tab." />
                 </StackPanel>

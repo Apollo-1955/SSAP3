@@ -77,8 +77,15 @@ public static class SharedStateLayout
     /// <summary>Flag bit (engine 2.10.0): measured renderer, take out the pair's centred-bass build-up.</summary>
     public const uint MatchToneFlag = 8;
 
+    /// <summary>
+    /// Flag bit (engine 2.11.0): either renderer, play the input's own stereo bass below
+    /// 250 Hz and the stage above it. The engine applies it only with <see cref="MatchLoudnessFlag"/>
+    /// and not during the blind test.
+    /// </summary>
+    public const uint KeepBassFlag = 16;
+
     /// <summary>Every flag bit the engine accepts; it rejects a record with any other.</summary>
-    public const uint KnownFlags = LevelMatchFlag | MatchLoudnessFlag | VoiceFocusFlag | MatchToneFlag;
+    public const uint KnownFlags = LevelMatchFlag | MatchLoudnessFlag | VoiceFocusFlag | MatchToneFlag | KeepBassFlag;
 
     /// <summary>
     /// Writes the payload (everything except the sequence word) into <paramref name="record"/>.
@@ -119,7 +126,8 @@ public static class SharedStateLayout
         var flags = (state.LevelMatched ? LevelMatchFlag : 0u) |
             (stage.MatchLoudness ? MatchLoudnessFlag : 0u) |
             (stage.VoiceFocus ? VoiceFocusFlag : 0u) |
-            (stage.MatchTone ? MatchToneFlag : 0u);
+            (stage.MatchTone ? MatchToneFlag : 0u) |
+            (stage.KeepOffBass ? KeepBassFlag : 0u);
         BinaryPrimitives.WriteUInt32LittleEndian(record[FlagsOffset..], flags);
         record[(FlagsOffset + 4)..RecordSize].Clear();
     }
@@ -171,6 +179,7 @@ public static class SharedStateLayout
             MatchLoudness = (flags & MatchLoudnessFlag) != 0,
             VoiceFocus = (flags & VoiceFocusFlag) != 0,
             MatchTone = (flags & MatchToneFlag) != 0,
+            KeepOffBass = (flags & KeepBassFlag) != 0,
         };
         writerTickMs = BinaryPrimitives.ReadUInt64LittleEndian(record[WriterTickOffset..]);
         state = new SpatialEngineState(mode, tracking, orientation, stage, (flags & LevelMatchFlag) != 0);

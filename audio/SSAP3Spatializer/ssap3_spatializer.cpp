@@ -67,6 +67,23 @@
 // +-30 degrees) follows the speakers' lateral angle, from shelf fits to the
 // measured responses (tools/dev/EngineLab/MidModel). Both pair channels get
 // the same correction, so the side and the classic renderer are unchanged.
+//
+// Keep Off's bass (engine 2.11.0, flag bit 4, either renderer): a virtual
+// speaker pair sends each channel to both ears, and at low frequency the two
+// paths are nearly equal, so the stage's bass reaches the ears almost
+// identical (interaural coherence near 1 below 125 Hz, against about 0.1 for
+// plain headphone stereo) and the stereo difference of the bass is lost.
+// Below a 250 Hz fourth-order Linkwitz-Riley split the output is the input's
+// own bass, as Off plays it; above it, the stage. The halves sum to an
+// all-pass, so the bass is delayed by the split's all-pass only (about
+// 1.9 ms at 60 Hz, against 7.5 ms for the stage with centred bass), and
+// centred bass is not applied. The make-up gain then scales only the stage's
+// part and is measured on it (input and stage above the split), so the
+// input's bass keeps exactly its level. Without the make-up (match loudness
+// off, or a level-matched test) the stage is about 6 dB quieter than the
+// input, so the switch is ignored. Chosen offline on the real engine
+// (tools/dev/EngineLab PunchLab keepbass): at +-30 degrees centred tones
+// stay within 0.3 dB and one-sided tones within 0.8 dB across the split.
 
 // Also passed on the command line; repeated so every build of this file is safe
 // from the windows.h min/max macros.
@@ -85,6 +102,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 
 #include "ssap3_hrir_data.h"
@@ -163,6 +181,8 @@ constexpr double kMatchToneSeconds = 0.1;
 // (MidModel on ssap3_hrir_data.h, elevation 0; Q 0.55-0.70, 0.09-0.18 dB rms).
 constexpr std::array<double, 9> kMatchToneCorners{1554.0, 755.0, 436.0, 336.0, 275.0, 245.0, 218.0, 206.0, 212.0};
 constexpr float kMatchToneStageEpsilon = 0.01f; // degrees; a smaller stage move keeps the filters
+// Keep Off's bass: the split between the input's own bass and the stage.
+constexpr double kKeepBassSplit = 250.0;
 // Voice focus: band, similarity averaging, and the centre level range.
 constexpr double kVoiceFocusCrossover = 700.0;
 constexpr double kVoiceFocusSeconds = 0.03;
@@ -327,6 +347,7 @@ struct ValidatedState
     bool matchLoudness = false; // engine 2.9.0
     bool voiceFocus = false;    // engine 2.9.0
     bool matchTone = false;     // engine 2.10.0
+    bool keepBass = false;      // engine 2.11.0
 };
 
 using BiquadState = std::array<double, 2>; // transposed direct form II: z1, z2
@@ -670,6 +691,7 @@ bool Ssap3ValidateState(const ssap3::SharedStateV2& snapshot, ValidatedState& re
     result.matchLoudness = (snapshot.flags & ssap3::kStateFlagMatchLoudness) != 0;
     result.voiceFocus = (snapshot.flags & ssap3::kStateFlagVoiceFocus) != 0;
     result.matchTone = (snapshot.flags & ssap3::kStateFlagMatchTone) != 0;
+    result.keepBass = (snapshot.flags & ssap3::kStateFlagKeepBass) != 0;
     result.stage.speakerAzimuth = snapshot.speakerAzimuthDegrees;
     result.stage.speakerDistance = snapshot.speakerDistanceMeters;
     result.stage.speakerElevation = snapshot.speakerElevationDegrees;
@@ -735,7 +757,7 @@ public:
         effect_.ioRatio = 1.0f;
         effect_.object = this;
         effect_.uniqueId = kSsap3UniqueId;
-        effect_.version = 0x00020A00;
+        effect_.version = 0x00020B00;
         effect_.processReplacing = ProcessReplacing;
         ResetDsp();
     }
@@ -916,7 +938,19 @@ private:
             ConfigureCrossover(state.bassCrossover);
         }
 
-        const float targetBass = state.bassCrossover > 0.0f ? 1.0f : 0.0f;
+        // Keep Off's bass needs the make-up gain (match loudness on, no
+        // level-matched test): without it the stage plays about 6 dB below
+        // the input, and the input's bass would stand that much above it.
+        // While it is on, centred bass is not applied: the bass is the input's.
+        const bool keepBass = state.keepBass && state.matchLoudness && !state.levelMatch;
+        const float targetKeep = keepBass ? 1.0f : 0.0f;
+        if (!keepPrimed_)
+        {
+            keepBlend_ = targetKeep;
+            keepPrimed_ = true;
+        }
+
+        const float targetBass = state.bassCrossover > 0.0f && !keepBass ? 1.0f : 0.0f;
         if (!bassPrimed_)
         {
             bassBlend_ = targetBass;
@@ -951,6 +985,14 @@ private:
         if (!makeup && makeupSeconds_ > 0.0)
         {
             ResetMakeupMeasurement();
+        }
+        // The make-up is measured on what it scales: above the split while
+        // the input's bass is kept, the full band otherwise. A change of
+        // basis starts the measurement over (the gain itself glides on).
+        if (makeup && keepBass != makeupHighBand_)
+        {
+            ResetMakeupMeasurement();
+            makeupHighBand_ = keepBass;
         }
         const double makeupTarget = makeup ? makeupTarget_ : 1.0;
         const double makeupAlpha = 1.0 - std::exp(-1.0 / (kMakeupGainTau * static_cast<double>(sampleRate_)));
@@ -1169,6 +1211,28 @@ private:
 
             const float dryLeft = Sanitize(inputLeft);
             const float dryRight = Sanitize(inputRight);
+
+            // Keep Off's bass: the stage above the split and the input below
+            // it (and above it, for the make-up measurement). All of them
+            // always run, so switching never starts a filter cold.
+            if (keepBlend_ < targetKeep)
+            {
+                keepBlend_ = std::min(targetKeep, keepBlend_ + mixStep);
+            }
+            else if (keepBlend_ > targetKeep)
+            {
+                keepBlend_ = std::max(targetKeep, keepBlend_ - mixStep);
+            }
+            const std::array<double, 2> stageHigh{
+                RunTwice(keepHigh_, keepStageHighState_[0], static_cast<double>(wetLeft)),
+                RunTwice(keepHigh_, keepStageHighState_[1], static_cast<double>(wetRight))};
+            const std::array<double, 2> inputLow{
+                RunTwice(keepLow_, keepInputLowState_[0], static_cast<double>(dryLeft)),
+                RunTwice(keepLow_, keepInputLowState_[1], static_cast<double>(dryRight))};
+            const std::array<double, 2> inputHigh{
+                RunTwice(keepHigh_, keepInputHighState_[0], static_cast<double>(dryLeft)),
+                RunTwice(keepHigh_, keepInputHighState_[1], static_cast<double>(dryRight))};
+
             if (state.levelMatch)
             {
                 // K-weighted energy of every variant as it would sound at
@@ -1197,15 +1261,19 @@ private:
             if (makeup)
             {
                 // K-weighted energy of the input and of the rendered stage
-                // (before make-up), summed over both channels.
-                const std::array<std::array<float, 2>, 2> measuredSignals{{{dryLeft, dryRight}, {wetLeft, wetRight}}};
+                // (before make-up), summed over both channels; above the
+                // split only while the input's bass is kept.
+                const std::array<std::array<double, 2>, 2> measuredSignals = makeupHighBand_
+                    ? std::array<std::array<double, 2>, 2>{{{inputHigh[0], inputHigh[1]}, {stageHigh[0], stageHigh[1]}}}
+                    : std::array<std::array<double, 2>, 2>{{{static_cast<double>(dryLeft), static_cast<double>(dryRight)},
+                          {static_cast<double>(wetLeft), static_cast<double>(wetRight)}}};
                 for (std::size_t signal = 0; signal < measuredSignals.size(); ++signal)
                 {
                     for (std::size_t channel = 0; channel < 2; ++channel)
                     {
                         auto& z = makeupState_[signal][channel];
                         const double weighted = RunBiquad(loudnessHighPass_, z[1],
-                            RunBiquad(loudnessShelf_, z[0], static_cast<double>(measuredSignals[signal][channel])));
+                            RunBiquad(loudnessShelf_, z[0], measuredSignals[signal][channel]));
                         makeupBlock[signal] += weighted * weighted;
                     }
                 }
@@ -1224,10 +1292,20 @@ private:
 
             // With match loudness off, the make-up gain is exactly 1 and the
             // limiter is idle, so the output is the same as engine 2.8.0's.
+            // With the input's bass not kept (blend 0) it is engine 2.10.0's.
             const float gain = static_cast<float>(levelGain_);
             const float makeupGain = static_cast<float>(makeupGain_);
-            float outLeft = (dryLeft + (wetLeft * makeupGain - dryLeft) * mix_) * gain;
-            float outRight = (dryRight + (wetRight * makeupGain - dryRight) * mix_) * gain;
+            float stageLeft = wetLeft * makeupGain;
+            float stageRight = wetRight * makeupGain;
+            if (keepBlend_ > 0.0f)
+            {
+                const float keptLeft = static_cast<float>(stageHigh[0] * makeupGain_ + inputLow[0]);
+                const float keptRight = static_cast<float>(stageHigh[1] * makeupGain_ + inputLow[1]);
+                stageLeft += (keptLeft - stageLeft) * keepBlend_;
+                stageRight += (keptRight - stageRight) * keepBlend_;
+            }
+            float outLeft = (dryLeft + (stageLeft - dryLeft) * mix_) * gain;
+            float outRight = (dryRight + (stageRight - dryRight) * mix_) * gain;
             if (makeup || limiterGain_ < 1.0f)
             {
                 // Stereo-linked peak limiter: instant attack, exponential release.
@@ -1304,6 +1382,14 @@ private:
         const double rate = static_cast<double>(sampleRate_);
         crossoverLow_ = DesignBiquad(BiquadKind::LowPass, static_cast<double>(frequency), 0.70710678118654752, 0.0, rate);
         crossoverHigh_ = DesignBiquad(BiquadKind::HighPass, static_cast<double>(frequency), 0.70710678118654752, 0.0, rate);
+    }
+
+    // Keep Off's bass: the same fourth-order Linkwitz-Riley halves at a fixed split.
+    void ConfigureKeepBass()
+    {
+        const double rate = static_cast<double>(sampleRate_);
+        keepLow_ = DesignBiquad(BiquadKind::LowPass, kKeepBassSplit, 0.70710678118654752, 0.0, rate);
+        keepHigh_ = DesignBiquad(BiquadKind::HighPass, kKeepBassSplit, 0.70710678118654752, 0.0, rate);
     }
 
     // ITU-R BS.1770 K-weighting (pre-filter shelf and RLB high-pass), as RBJ
@@ -2020,6 +2106,13 @@ private:
         for (const auto& z : toneLowState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
         finite = finite && std::isfinite(toneShelfState_[0]) && std::isfinite(toneShelfState_[1]);
         finite = finite && std::isfinite(tonePowerLeft_) && std::isfinite(tonePowerRight_) && std::isfinite(toneCross_);
+        for (const auto* states : {&keepStageHighState_, &keepInputLowState_, &keepInputHighState_})
+        {
+            for (const auto& channel : *states)
+            {
+                for (const auto& z : channel) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+            }
+        }
         return finite && std::isfinite(levelGain_) && std::isfinite(makeupGain_) && std::isfinite(makeupTarget_) &&
             IsFinite(limiterGain_);
     }
@@ -2174,6 +2267,13 @@ private:
         limiterGain_ = 1.0f;
         ResetVoiceFocus();
         ResetMatchTone();
+        for (auto* states : {&keepStageHighState_, &keepInputLowState_, &keepInputHighState_})
+        {
+            for (auto& channel : *states)
+            {
+                for (auto& z : channel) z.fill(0.0);
+            }
+        }
     }
 
     void ResetRenderState()
@@ -2186,6 +2286,7 @@ private:
         bassPrimed_ = false;
         focusPrimed_ = false;
         tonePrimed_ = false;
+        keepPrimed_ = false;
     }
 
     void ResetDsp()
@@ -2195,6 +2296,7 @@ private:
         ConfigureLoudnessWeighting();
         ConfigureVoiceFocus();
         ConfigureMatchTone(toneAzimuth_, toneElevation_);
+        ConfigureKeepBass();
         levelGain_ = 1.0;
         makeupGain_ = 1.0;
         makeupTarget_ = 1.0;
@@ -2281,7 +2383,17 @@ private:
     double makeupSeconds_ = 0.0;
     double makeupGain_ = 1.0;
     double makeupTarget_ = 1.0;
+    bool makeupHighBand_ = false; // the measurement is of the bands above the keep-bass split
     float limiterGain_ = 1.0f;
+    // Keep Off's bass.
+    Biquad keepLow_{};
+    Biquad keepHigh_{};
+    using KeepStates = std::array<std::array<BiquadState, 2>, 2>; // [channel][section]
+    KeepStates keepStageHighState_{};
+    KeepStates keepInputLowState_{};
+    KeepStates keepInputHighState_{};
+    float keepBlend_ = 0.0f;
+    bool keepPrimed_ = false;
     // Voice focus.
     Biquad focusHighPass_{};
     std::array<BiquadState, 2> focusState_{}; // [channel]

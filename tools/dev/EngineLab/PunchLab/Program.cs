@@ -3,8 +3,9 @@
 // Fixed mode does to punch: low-end level and transients, reverb tail, limiter action,
 // tone by band and stereo width, all relative to Off.
 //
-// Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive | baseline [state file]]
-//   (no mode)  music and drum metrics for Off, Fixed and its variants (app flags 14: needs engine 2.10.0)
+// Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive | baseline [state file] | keepbass [state file]]
+//   (no mode)  music and drum metrics for Off, Fixed and its variants (flags 14: engine 2.10.0 or later;
+//              keep Off's bass, flag 16, is not set, so these are 2.10.0's numbers on either engine)
 //   tone       per-octave tone for centred, one-sided and uncorrelated noise
 //   baseline   the unprocessed input as the reference: bypass check, then every module alone and
 //              removed, with loudness, true peak, crest, tone, transients, correlation, mono fold-down,
@@ -13,6 +14,9 @@
 //   proto      the fixed mid low shelf, applied ahead of the engine
 //   adaptive   match tone (engine 2.10.0) prototyped ahead of a 2.9.0 render, limiter options replayed,
 //              and the quantities the engine's smoke test checks
+//   keepbass   keep Off's bass (engine 2.11.0) prototyped on a 2.10.0 render: the input's LR4 low band
+//              plus the stage's high band with the engine's make-up replayed, against Off and the stage,
+//              for several splits; ends with the quantities the engine's smoke test checks (KeepBass.cs)
 // The work folder gets a private state file; the live %ProgramData% record is never used.
 // See tools/dev/EngineLab/README.md.
 using System.Runtime.InteropServices;
@@ -20,7 +24,7 @@ using System.Security.Cryptography;
 
 if (args.Length < 2)
 {
-    Console.WriteLine("Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive | baseline [state file]]");
+    Console.WriteLine("Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive | baseline [state file] | keepbass [state file]]");
     return;
 }
 string dll = args[0];
@@ -41,6 +45,12 @@ if (args.Length > 2 && (args[2] == "baseline" || args[2] == "response"))
     // Optional 4th argument: a state record to copy the stage from (read-only), e.g. the saved one.
     // "response" runs only the response, interaural-cue and impulse sections.
     Baseline.Run(engine, Baseline.Settings(args.Length > 3 ? args[3] : null, out string source), source, args[2] == "response");
+    return;
+}
+if (args.Length > 2 && args[2] == "keepbass")
+{
+    // Keep Off's bass, prototyped: the input's own bass below a split, the stage above it (KeepBass.cs).
+    KeepBass.Run(engine, Baseline.Settings(args.Length > 3 ? args[3] : null, out string source), source);
     return;
 }
 
