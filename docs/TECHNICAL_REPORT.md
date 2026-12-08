@@ -612,6 +612,9 @@ the smoke test measures the real ripple (below).
   The offline model had predicted 8.81 / 5.22 dB and −3.7/+3.3 dB.
   Earlier measurements (cues, stage tone, centred bass, level match,
   Original within 9.4e-7 of upstream) are unchanged from runs #48 and #53.
+- **Installed on the development PC, 2026-12-07 19:09:** the run #56 zip
+  was digest-verified, and the update log is clean. Through UI Automation
+  on the installed build, both checkboxes are present and ticked.
 - **Not verified by listening.**
 - **Limits:** the estimate is broadband above 700 Hz, not per frequency
   band. Two different correlated instruments in one 30 ms window move

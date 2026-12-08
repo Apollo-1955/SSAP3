@@ -47,7 +47,8 @@
     - real-time factor 0.018;
     - every earlier measurement is unchanged.
 
-    Not installed or heard yet.
+    Installed on the development PC 2026-12-07 19:09 (the run #56
+    artifact, digest-verified, with a clean update log). Not heard yet.
 
 - **Engine 2.8.0: centred bass, Punch and Immersive presets, and a blind
   listening test.** These come from an AirPods Pro 3 listening guide the
