@@ -505,10 +505,15 @@ static class Baseline
         return sum / count * 1000.0 / Rate;
     }
 
-    // The sine sits exactly on an FFT bin, so no window is needed and the floor is numerical.
+    // The sine sits exactly on an FFT bin. A Blackman-Harris (periodic) window then keeps it within
+    // k0 ± 3 bins, and keeps a slowly changing gain from leaking far.
+    // Until 2026-12-08 this rendered only 2 s and used no window. The make-up gain is still settling then
+    // (its 3 s running mean, and the room filling up), and the rectangular window spread that slow change
+    // across the spectrum: it read -65 dB (1 kHz) and -73 dB (60 Hz). That was the measurement, not
+    // distortion. After 12 s, with the window, the same path reads below -135 dB (quality mode, Q2).
     static double Thd(Engine engine, StateRecord state, double f, double levelDb)
     {
-        int n = 480 * 200, size = 32768, start = n - size;
+        int n = 480 * 1200, size = 131072, start = n - size;
         int k0 = (int)Math.Round(f * size / Rate);
         double fb = k0 * (double)Rate / size, a = Math.Pow(10, levelDb / 20);
         var input = new[] { new float[n], new float[n] };
@@ -517,11 +522,15 @@ static class Baseline
         double fundamental = 0, rest = 0;
         foreach (var ch in y)
         {
-            var s = Fft(ch.Skip(start).Take(size).Select(v => (double)v).ToArray());
-            for (int k = 4; k < size / 2; k++)
+            var s = Fft(ch.Skip(start).Take(size).Select((v, i) =>
+            {
+                double t = 2 * Math.PI * i / size;
+                return v * (0.35875 - 0.48829 * Math.Cos(t) + 0.14128 * Math.Cos(2 * t) - 0.01168 * Math.Cos(3 * t));
+            }).ToArray());
+            for (int k = 10; k < size / 2; k++)
             {
                 double p = s[k].Magnitude * s[k].Magnitude;
-                if (Math.Abs(k - k0) <= 1) fundamental += p; else rest += p;
+                if (Math.Abs(k - k0) <= 6) fundamental += p; else rest += p;
             }
         }
         return 10 * Math.Log10((rest + 1e-300) / fundamental);

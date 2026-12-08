@@ -2,6 +2,47 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Quality investigation against Off (tools and docs only, no engine
+  change).** The owner's brief: keep Off's loudness and bass, then remove
+  roughness, then clarity, then 3D. Details are in `docs/BASELINE_REPORT.md`
+  §10. All results are Simulated, on the installed 2.11.0 DLL with the saved
+  settings.
+  - **New PunchLab modes:**
+    - `quality` (`Quality.cs`): long windowed tone tests (harmonics, slow
+      and block-rate modulation), three intermodulation tests, the limiter
+      by a scale test (render(x) − 2·render(x/2)), the H1 response and
+      coherence, bass tone bursts and the room.
+    - `fixes` (`Fixes.cs`): candidate fixes prototyped around the real
+      engine. Its replay of the engine's limiter matches within 1.1e-4.
+  - **Met already:** loudness 0.0 LU and the bass band within 0.1 dB of
+    Off. Harmonics, intermodulation and gain modulation are below −147 dB
+    at normal levels.
+  - **Found:**
+    - a comb on centred sound from the two virtual speakers (11.2 dB peak
+      to peak, −4.8 dB at 1.25 kHz, +3.1 dB at 2.5 kHz);
+    - centred low mids +2.7 dB;
+    - late energy at 200–315 Hz 11–23 dB above Off's;
+    - the limiter acting on 40.6 % of a loud master, with instant-attack
+      distortion.
+  - **Prototyped, not built:**
+    - keep Off's centre above the split (with the room, a 10 ms detector,
+      and the whole-top make-up within 1.5 dB): centred ripple 11.2 →
+      1.5 dB peak to peak, 250 Hz +2.7 → +0.5 dB, the music's bass
+      against vocals +0.5 dB (the engine's +0.4). Its cost is the loud
+      master's 250–500 Hz at −1.1 dB;
+    - a 2 ms look-ahead limiter with Off's own peak as its ceiling: THD of
+      a −1 dBFS tone −67 → −163 dB, activity 40.6 → 35.3 %.
+    - Rejected: the staged-part-only make-up (bass against vocals +0.9 dB),
+      the unbounded whole-top make-up (unstable on centred material), the
+      centre from 0°, and room 0.5.
+  - **Known, restated for the brief's level-matched tests:** the
+    level-matched listening test turns keep Off's bass off, so it does not
+    play what Fixed plays.
+  - **Corrected:** the baseline's THD+N of −65 to −73 dB ("make-up gain
+    modulation") was a 2 s, unwindowed measurement. Measured properly it is
+    −138 to −144 dB. `Baseline.Thd` now renders 12 s with a Blackman-Harris
+    window.
+
 - **Engine 2.11.0: Keep Off's bass.** The owner chose the baseline report's
   first candidate. Details are in `docs/TECHNICAL_REPORT.md` §5.15.
   - Below a fixed 250 Hz split (fourth-order Linkwitz-Riley) the output is

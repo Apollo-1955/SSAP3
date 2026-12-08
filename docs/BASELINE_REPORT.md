@@ -165,19 +165,28 @@ costs 0.8 dB of crest factor and 0.6 dB of punch (table above).
 ## 5. Distortion, latency and CPU (Simulated)
 
 **THD+N of a centred sine** (dB relative to the fundamental; the sine sits
-on an FFT bin, so no window limits the floor):
+on an FFT bin, 12 s rendered, the last 2.73 s analysed with a Blackman-Harris
+window). **Corrected 2026-12-08** on the installed 2.11.0 DLL with the
+owner's settings then saved (Classic, ±38°, room 1, flags 18):
 
 | Variant | 60 Hz, −1 dBFS | 60 Hz, −12 dBFS | 1 kHz, −1 dBFS | 1 kHz, −12 dBFS |
 |---|---|---|---|---|
-| Off | −152.9 | −152.7 | −152.9 | −152.7 |
-| Fixed, your settings | −72.9 | −72.9 | −65.1 | −65.1 |
-| Fixed without match loudness | −140.5 | −140.6 | −138.1 | −137.7 |
+| Off | −152.9 | −152.7 | −152.9 | −152.8 |
+| Fixed, your settings | −143.9 | −144.1 | −62.1 | −138.8 |
+| Fixed without keep Off's bass | −113.9 | −113.9 | −62.1 | −138.4 |
+| Fixed without match loudness | −144.1 | −144.7 | −137.1 | −137.1 |
 
-The renderer, room, voice focus and match tone are linear (−138 dB or
-better). Match loudness adds products at −65 to −73 dB **at both levels**, so
-they come from gain modulation, not the limiter: the make-up target is
-recomputed every 480-frame block and the gain glides towards it. That is far
-below audibility next to the music it rides on, but it is avoidable (§8).
+The renderer, room and make-up are linear or nearly so (−114 dB or better).
+The one real product is the **limiter** on a near-full-scale tone (−62 dB at
+1 kHz, −1 dBFS; §10.4 explains why that tone reaches it).
+
+**Withdrawn:** this table first read −65 to −73 dB for Fixed at both levels,
+and this report blamed block-rate gain modulation from the make-up. That was
+the measurement. It rendered 2 s with no window, while the make-up was still
+settling (its 3 s running mean, the room filling). A rectangular window
+spread that slow change across the spectrum. The quality mode's separate
+tests for slow and block-rate modulation (§10) find both below −150 dB
+whenever the limiter is idle.
 
 **Latency:**
 - the engine adds 0 samples in Off;
@@ -274,8 +283,9 @@ without opening another.
    column. Voice focus costs presence and click on this music. Both need a
    blind test before the defaults change.
 3. **Trace the 18–23.5 kHz loss** (HRIR data or resampling) and correct it.
-4. **Smooth the make-up target** (per sample, not per block). This removes
-   the −65 dB modulation products.
+4. ~~**Smooth the make-up target** (per sample, not per block).~~ **Not
+   needed:** the −65 dB "modulation products" were a measurement artefact
+   (§5, corrected 2026-12-08).
 5. **A direction-based renderer.**
    - Estimate a direction for each time-frequency tile of the stereo signal
      (inter-channel level and coherence), and render each tile with one
@@ -298,9 +308,318 @@ $b = New-Object byte[] 96; [void]$fs.Read($b, 0, 96); $fs.Dispose()
 [IO.File]::WriteAllBytes("$env:TEMP\saved-record.bin", $b)
 $env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" baseline "$env:TEMP\saved-record.bin"
+# §10: what the frequency response does not show, then the prototyped fixes
+# (an optional second record is "earlier settings")
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" quality "$env:TEMP\saved-record.bin"
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" fixes "$env:TEMP\saved-record.bin"
 ```
+
+`$env:PUNCHLAB_ONLY = "whole top,10 ms"` makes `fixes` measure only the
+variants whose names contain one of those strings (with Off and your
+settings).
 
 The DLL must be a CI artifact unpacked by `tools\dev\Get-SpatialEngineArtifact.ps1`.
 The synthetic music is in `tools/dev/EngineLab/PunchLab/Program.cs` (`Signals`):
 a kick on every beat, a snare on 2 and 4, a centred bass line and vowel, an
 off-beat hi-hat panned right, an arpeggio hard left and an uncorrelated pad.
+
+## 10. Quality: keep Off's loudness and bass, then remove the roughness (2026-12-08)
+
+**The owner's brief** (after 2.11.0 was installed): Off sets the loudness
+and the amount of bass, and Fixed must not exceed either. Then, in this
+order: remove distortion and raspiness, improve clarity and bass definition,
+and improve real 3D presentation. Fix causes, not with indiscriminate EQ, and
+do not assume more treble means more clarity. Compare Off and Fixed at
+matched loudness, and measure bass response and distortion separately.
+
+**User report** (the settings heard are not stated): the bass "sounds rough
+and unclear, almost as if the bass was simply turned up without improving
+its actual quality"; the sound is "raspy, rough, and unclear".
+
+### 10.1 Method (Simulated)
+
+The installed DLL was copied (SHA-256 `8EA84882…`, identical to the
+installed one). It was fed two state records:
+- the saved record, "your settings": Classic, ±38°, 1 m, room 1, flags 18
+  (match loudness, keep Off's bass);
+- "earlier settings", from earlier the same day: Measured, ±30°, flags 30.
+
+Off is the reference throughout. Two new PunchLab modes:
+
+- **`quality`** (`Quality.cs`) measures what a frequency response does not
+  show:
+  - **Q1** loudness (BS.1770) and five bands, on the test music and a loud
+    master;
+  - **Q2** steady centred sines from 50 Hz to 3 kHz at −12 and −1 dBFS. It
+    reports the fundamental's level and harmonics 2–10. It also reports
+    slow gain modulation (±2–20 Hz), block-rate modulation (±100…500 Hz)
+    and everything else;
+  - **Q3** intermodulation: SMPTE 60 Hz + 7 kHz, twin tones 9 + 10 kHz, and
+    the music's bass notes 41.2 + 55 Hz;
+  - **Q4** what the limiter does, by a scale test;
+  - **Q5** the linear response (H1) to centred, one-sided and side pink
+    noise, its ripple, and the non-coherent share of the output;
+  - **Q6** bass tone bursts from 50 to 315 Hz: level, decay, late energy
+    and pre-echo;
+  - **Q7** the room: direct-to-room ratio by band, decay and the strongest
+    arrivals.
+- **`fixes`** (`Fixes.cs`) prototypes candidate fixes in C# around the real
+  engine, and measures them with the same tests. Its replay of the engine's
+  limiter reproduces the engine: the largest difference is 0 on the test
+  music and 1.1e-4 on the loud master.
+
+Two techniques make the numbers trustworthy:
+- **Scale test.** Before its limiter the engine is linear. Its make-up gain
+  is a ratio of two loudnesses, so it does not depend on level. 2·render(x/2)
+  is therefore the output without the limiter, exact in float because the
+  factors are powers of two. render(x) − 2·render(x/2) is what the limiter
+  did.
+- **Long, windowed tones.** Each tone runs 12 s and the last 2.73 s are
+  analysed. The tone sits on an FFT bin and the window is Blackman-Harris. A
+  2 s render with no window faked −65 dB of distortion (§5).
+
+### 10.2 Off against Fixed, as the brief asks (your settings)
+
+| Characteristic | Off | Fixed 2.11.0 | Meets the brief? |
+|---|---|---|---|
+| Loudness, test music / loud master | 0.0 LU | 0.0 / −0.2 LU | Yes |
+| Bass 20–60 / 60–250 Hz, test music | 0.0 | 0.0 / +0.1 dB | Yes |
+| Bass tone bursts 50–315 Hz, level | 0.0 | 0.0 to −0.1 dB | Yes |
+| Bass against the 0.5–4 kHz band, test music | 0.0 | +0.4 dB | Nearly |
+| Low mids 250–500 Hz, test music | 0.0 | +0.8 dB | No |
+| Centred pink noise, 200–500 Hz | 0.0 | +1.2 to +2.7 dB | No |
+| Ripple 200 Hz–10 kHz, centred input (p-p / rms) | 0 / 0 | 11.2 / 2.6 dB | No |
+| The same, side input (L = −R) | 0 / 0 | 12.6 / 2.6 dB | No |
+| The same, one-sided input | 0 / 0 | 5.0 / 0.9 dB | Mostly (head-shadow tilt) |
+| Harmonics 2–10, tones at −12 dBFS | −157 to −181 dB | −147 to −169 dB | Yes |
+| The same, 1 kHz at −1 dBFS | −179.5 dB | −67.2 dB (the limiter) | No |
+| Intermodulation, three tests at −12 and −1 dBFS | −167 to −186 dB | −157 to −174 dB | Yes |
+| Bass decay to −30 dB at 50 / 80 / 125 Hz | 36 / 22 / 14 ms | 36 / 22 / 14 ms | Yes |
+| The same at 200 / 315 Hz | 9 / 8 ms | 12 / 12 ms | No |
+| Late energy at 200 / 315 Hz | −28.4 / −37.4 dB | −17.0 / −13.9 dB | No |
+| Pre-echo before bass bursts | none | −91 dB or less | Yes |
+| Limiter on the test music | — | idle | Yes |
+| Limiter on the loud master: 2 ms windows above 0.1 dB | — | 40.6 %, up to 1.2 dB | No |
+
+### 10.3 What it rules out (Simulated)
+
+- **Loudness and bass quantity.** 2.11.0 already meets the brief's first
+  requirement: 0.0 LU, and 20–250 Hz within 0.1 dB of Off by energy and by
+  tone burst. "Turned up" does not describe the bass band. The excess is
+  just above it (§10.4, item 2).
+- **Harmonic and intermodulation distortion at normal levels:** 147 dB or
+  more below the tones.
+- **Gain modulation by the make-up**, slow or block-rate: below −150 dB
+  while the limiter is idle (§5, corrected).
+- **Pre-echo, and bass decay below 125 Hz:** as Off.
+
+### 10.4 What it finds (Simulated)
+
+1. **A comb on centred and side sound, from the two virtual speakers.**
+   - Each ear hears a centred source twice: from the near speaker, and about
+     one ITD later from the far one (438 µs at ±38°). Two similar copies τ
+     apart cancel near 1/(2τ) = 1.14 kHz and add near 1/τ = 2.28 kHz.
+   - Measured on centred pink noise: 1 kHz −3.6, 1.25 kHz −4.8, 2 kHz +2.5,
+     2.5 kHz +3.1 dB, 11.2 dB peak to peak.
+   - The room fills the dip a little (−6.4 dB at 1.25 kHz without it).
+     Room 0.5 leaves the comb at 11.5 dB peak to peak: it is the speakers'
+     comb, not the room's.
+   - Side sound gets the mirror image: +3.4 dB at 1–1.25 kHz, −4.5 dB at
+     2.5 kHz.
+   - With Measured and voice focus the centred ripple is smaller (rms
+     1.8 dB), but there is an 8 kHz dip of −5.5 dB.
+2. **Centred low mids build up**, +1.2 to +2.7 dB from 200 to 500 Hz, and
+   the test music's 250–500 Hz band is +0.8 dB.
+   - This is the centred-bass build-up of `docs/TECHNICAL_REPORT.md` §5.12,
+     above the keep-bass split. The two arrivals are still nearly in phase
+     there, so they add as amplitudes.
+   - Match tone, the 2.10.0 fix for it, acts only with Measured. The saved
+     renderer is now Classic.
+3. **Smear at 200–315 Hz.**
+   - Bursts take 12 ms to decay instead of 9 and 8 ms. Their late energy is
+     11 and 23.5 dB above Off's.
+   - Without the room, 315 Hz recovers to −26.2 dB, so there it is the room.
+   - At 200 Hz the room makes no difference (−17.0 dB), so there it is the
+     split. The input's bass and the stage's part overlap around 250 Hz, and
+     the stage's part is not just a delayed copy of the input, so the two
+     halves no longer sum to a clean all-pass.
+4. **The limiter on loud masters.**
+   - The loud master peaks at +0.38 dBTP, and Off plays it so. Fixed's
+     ceiling is −0.3 dBFS.
+   - With keep Off's bass on, the limiter acts in 40.6 % of 2 ms windows
+     (16.8 % with it off), by up to 1.2 dB. What it removes is 29.9 dB below
+     the output.
+   - Its attack is instant, so every onset is a step in gain on the
+     waveform. A 1 kHz tone at −1 dBFS gets harmonics at −67 dB and
+     sidebands at −64 dB.
+   - That tone reaches the ceiling because the room's reflections differ
+     between the ears. One ear ends up louder than the input while the
+     loudness of both together matches. Without the room it is not limited
+     at all.
+   - The test music (−0.24 dBTP) never reaches the limiter.
+5. **The room** is wettest from 250 Hz to 2 kHz.
+   - Its direct-to-room ratio there is 8.3 dB, against 13.9 below and 16.1
+     above. It decays over about 294 ms (T20 × 3).
+   - Its first arrivals (3.7–6.1 ms, −24 to −30 dB) add a fine comb of their
+     own.
+   - It is most of the output's non-coherent part: −15 to −24 dB from
+     250 Hz to 2 kHz, and −33 to −48 dB without it.
+
+**Hypotheses (not proven, nothing heard):**
+- The comb (item 1) is the likeliest cause of "raspy, unclear". A comb in the
+  1–3 kHz presence band is commonly heard as hollow or phasey, and here it
+  sits on voices and on the attack of bass notes.
+- The low-mid build-up (2) and the 200–315 Hz smear (3) fit "bass turned up
+  … without improving its quality": more energy and longer ringing just
+  above the bass, not more bass.
+- The limiter (4) can matter only on loud masters.
+
+### 10.5 Fixes prototyped (Simulated)
+
+- **Keep Off's centre.**
+  - Above the keep-bass split, the signal is split into three bands made
+    complementary by subtraction: 250 Hz–1 kHz, 1–4 kHz, above 4 kHz.
+  - In each band, the part both channels share is played as Off plays it.
+    That part is similarity² × the band's mid, with similarity measured over
+    30 ms as voice focus measures it.
+  - Only the rest goes to the speaker pair:
+    out = LP(x) + centre + g·HP(stage(x − centre)).
+  - Variants:
+    - "+ room": the room's response to the centre is added back;
+    - a 10 ms similarity detector;
+    - "whole top": g chosen so the whole output above the split, centre
+      included, has the input's loudness there. "Within 1.5 dB" bounds that
+      g to ±1.5 dB of the staged-part make-up.
+- **Centre from 0°** (Measured): the shared part through the stage at 0°,
+  level-matched above the split. A first run read +8.8 dB. The level match
+  had included the centre's phase-rotated bass below the split; it now
+  measures the centre's high-passed copy.
+- **Limiter variants:**
+  - "Off's peak": a ceiling that follows Off's own peak over the last 5 ms,
+    between −0.3 and −0.01 dBFS, so Fixed is limited only where it would
+    peak above Off;
+  - a 2 ms look-ahead whose gain ramps down over 2 ms instead of jumping;
+  - both.
+- **Room 0.5**, an existing setting, for comparison.
+
+**Your settings** (Classic ±38°). Music unless marked; levels in dB against
+Off. "Late" is the late energy of 200 / 315 Hz bursts. "Limiter" is the share
+of the loud master's 2 ms windows the limiter acts on. "THD" is harmonics
+2–10 of a 1 kHz tone at −1 dBFS.
+
+| Variant | LUFS music / master | Bass 60–250 | Low mids | 0.5–4 kHz | Bass − 0.5–4k | Click music / master | Centred ripple p-p / rms | Centred 250 Hz | Late | Limiter | THD |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Off | 0.0 / 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 / 0.0 | 0 / 0 | 0.0 | −28.4 / −37.4 | 0 % | −179.5 |
+| **Fixed 2.11.0** | 0.0 / −0.2 | +0.1 | +0.8 | −0.3 | +0.4 | −0.1 / 0.0 | 11.2 / 2.6 | +2.7 | −17.0 / −13.9 | 40.6 % | −67.2 |
+| Limiter: Off's peak | 0.0 / −0.1 | +0.1 | +0.8 | −0.3 | +0.4 | −0.1 / 0.0 | 11.2 / 2.6 | +2.7 | −17.0 / −13.9 | 34.4 % | −67.1 |
+| Limiter: look-ahead | 0.0 / −0.2 | +0.1 | +0.8 | −0.3 | +0.4 | −0.1 / 0.0 | 11.2 / 2.6 | +2.7 | −17.0 / −13.9 | 41.6 % | −162.7 |
+| Limiter: both | 0.0 / −0.1 | +0.1 | +0.8 | −0.3 | +0.4 | −0.1 / 0.0 | 11.2 / 2.6 | +2.7 | −17.0 / −13.9 | 35.3 % | −162.7 |
+| Centre as Off | 0.0 / −0.2 | 0.0 | −0.5 | −0.7 | +0.8 | −0.1 / −0.3 | 3.2 / 0.6 | +2.1 | −24.8 / −22.5 | 35.4 % | −175.6 |
+| Centre as Off + room | 0.0 / −0.1 | 0.0 | −0.4 | −0.8 | +0.9 | −0.3 / −0.6 | 1.5 / 0.3 | +0.5 | −20.8 / −15.4 | 33.0 % | −174.8 |
+| … + limiter both | 0.0 / −0.1 | 0.0 | −0.4 | −0.8 | +0.9 | −0.3 / −0.6 | 1.5 / 0.3 | +0.5 | −20.8 / −15.4 | 27.5 % | −174.8 |
+| … + 10 ms detector | 0.0 / −0.1 | 0.0 | −0.4 | −0.8 | +0.9 | −0.1 / −0.3 | 1.5 / 0.3 | +0.5 | −20.8 / −15.4 | 29.9 % | −174.8 |
+| … + whole top | +0.1 / −0.1 | 0.0 | −0.1 | −0.4 | +0.5 | 0.0 / −0.2 | 1.5 / 0.3 | +0.5 | −13.9 / **−7.7** | 34.4 % | −160.9 |
+| **… + whole top within 1.5 dB** | +0.1 / −0.1 | 0.0 | −0.1 | −0.4 | +0.5 | 0.0 / −0.2 | 1.5 / 0.3 | +0.5 | −19.6 / −14.1 | 34.4 % | −173.9 |
+| Room 0.5 | +0.1 / −0.2 | +0.1 | +0.8 | −0.5 | +0.5 | +0.1 / +0.2 | 11.5 / 2.8 | +2.3 | −17.3 / −18.9 | 41.6 % | −70.4 |
+
+**Earlier settings** (Measured ±30°, voice focus, match tone), the same
+columns:
+
+| Variant | LUFS music / master | Bass 60–250 | Low mids | 0.5–4 kHz | Bass − 0.5–4k | Click music / master | Centred ripple p-p / rms | Centred 250 Hz | Late | Limiter | THD |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Fixed 2.11.0 | −0.1 / −0.2 | −0.1 | +0.4 | +0.3 | −0.4 | −1.0 / −2.0 | 15.6 / 1.8 | +1.7 | −17.6 / −13.7 | 25.5 % | −163.7 |
+| Centre from 0° | 0.0 / −0.1 | +0.1 | +0.3 | −0.6 | +0.6 | −0.8 / −1.5 | 1.5 / 0.2 | −0.1 | −15.2 / −23.9 | 28.7 % | −173.7 |
+| Centre as Off + room, limiter both | 0.0 / 0.0 | +0.1 | −0.7 | −0.6 | +0.7 | −0.9 / −1.7 | 1.4 / 0.2 | +0.2 | −17.7 / −14.6 | 19.4 % | −172.5 |
+| … + 10 ms, whole top within 1.5 dB | +0.1 / −0.1 | +0.1 | −0.4 | −0.1 | +0.2 | −0.2 / −0.6 | 1.4 / 0.2 | +0.2 | −17.7 / −13.3 | 30.4 % | −172.3 |
+
+**Reading the tables:**
+- **The limiter fixes** remove its only measured distortion: −67 → −163 dB
+  on a −1 dBFS tone with the look-ahead. The Off's-peak ceiling cuts the
+  limiter's activity on the loud master from 40.6 % to 34–35 %. They change
+  nothing on the test music, where the limiter is idle. In the engine the
+  look-ahead needs a 2 ms delay of the audio; the prototype looks ahead in an
+  offline buffer.
+- **Keeping Off's centre** takes centred ripple from 11.2 to 1.5 dB peak to
+  peak and the 250 Hz build-up from +2.7 to +0.5 dB. Loudness stays at Off's
+  and the bass within 0.1 dB.
+  - The 10 ms detector gives the kick click back: −0.3 → −0.1 dB, and on the
+    loud master −0.6 → −0.3 dB.
+  - With the make-up on the staged part only, the 0.5–4 kHz band is 0.5 dB
+    below the engine's. Bass against vocals becomes +0.9 dB, against the
+    brief's first rule. Probable cause (hypothesis): a partly shared source
+    is split in two, one part played directly and the rest through the
+    stage, and the two parts no longer add in phase.
+  - **The whole-top make-up** closes that gap on the music (+0.5 dB).
+    Unbounded, it fails on purely centred material: nothing is left to
+    scale, g runs to its +12 dB clamp, and the centre's room comes up with
+    it. A 315 Hz burst then rings for 39 ms against Off's 8, with late energy
+    −7.7 dB, and a 1 kHz tone is +1.3 dB.
+  - **Bounded to ±1.5 dB it passes every test.** The tones are stable, late
+    energy is at or below the engine's, the true peak equals Off's
+    (−0.24 dBTP), click is 0.0 dB and crest 0.0 dB.
+  - Its cost: on the loud master the 250–500 Hz band is 1.1 dB below Off,
+    where the engine is 0.6 dB above, and the 0.5–4 kHz band is −0.7 dB
+    (the engine −0.6).
+- **With the earlier Measured settings** the same candidate takes kick click
+  from −1.0 to −0.2 dB (loud master −2.0 → −0.6) and bass against vocals from
+  −0.4 to +0.2 dB.
+- **The centre from 0°** measures the same as keeping Off's centre with the
+  room (1.5 dB peak to peak), at more CPU cost. No measurable advantage.
+- **Not fixed by any candidate:**
+  - the side comb (12.6 dB peak to peak);
+  - the room's 315 Hz tail, kept by design in the "+ room" variants;
+  - the one-sided response.
+
+### 10.6 Change table (prototypes against the baseline; nothing built)
+
+| Candidate | Problem addressed | Before → after (Simulated) | Cost (Simulated) | Heard | Status |
+|---|---|---|---|---|---|
+| Limiter: 2 ms look-ahead + Off's-peak ceiling | Limiter distortion and activity on loud masters | THD of a −1 dBFS 1 kHz tone −67.2 → −162.7 dB; activity 40.6 → 35.3 % | 2 ms latency in the engine | — | Prototype, candidate |
+| Keep Off's centre + room, 10 ms detector, whole top within 1.5 dB (with the limiter fixes) | Centred comb, low-mid build-up, 200 Hz smear | Ripple 11.2 → 1.5 dB p-p; 250 Hz +2.7 → +0.5 dB; 200 Hz late energy −17.0 → −19.6 dB; limiter 40.6 → 34.4 % | Loud master 250–500 Hz −1.1 dB; centred sound heard in the head, as in Off | — | Prototype, candidate |
+| The same, make-up on the staged part only | As above | As above | 0.5–4 kHz band −0.8 dB on the music; bass − vocals +0.9 dB | — | Rejected: breaks the bass balance |
+| The same, whole top unbounded | As above | Music balance +0.5 dB | 315 Hz bursts ring 39 ms; late energy −7.7 dB | — | Rejected: unstable on centred material |
+| Centre from 0° (Measured) | As above | Ripple 15.6 → 1.5 dB p-p | More CPU; no gain over keeping Off's centre | — | Rejected |
+| Room 0.5 (a setting) | The comb | 11.2 → 11.5 dB p-p | — | — | Rejected: the comb is not the room's |
+| Make-up per sample (§8 item 4) | −65 dB modulation | The products were a measurement artefact | — | — | Withdrawn |
+
+### 10.7 The listening test does not play what Fixed plays (known, vault G16)
+
+During a level-matched listening test the engine turns off match loudness
+and keep Off's bass: `keepBass` and `makeup` in `ssap3_spatializer.cpp` both
+require `!state.levelMatch`. It then attenuates each variant to the
+quietest. So the app's blind test compares Off with 2.10.0's stage at
+reduced level, not with 2.11.0 as heard in Fixed.
+
+Match loudness already makes Fixed as loud as Off (0.0 LU here), so
+switching between Off and Fixed by hand is level-matched today. It is not
+blind. A blind test of the real Fixed needs an engine change: keep match
+loudness and keep Off's bass on during the test, and let the level match
+trim only what is left.
+
+### 10.8 Candidates (the owner chooses; each needs a CI build and an install)
+
+In the brief's order:
+1. **Preserve Off's loudness and bass balance:** already met by 2.11.0
+   (0.0 LU, bass ±0.1 dB). Candidate B below keeps it on the music (+0.5 dB
+   bass against vocals, the engine's +0.4), with the loud-master low-mid
+   cost above.
+2. **Eliminate distortion and raspiness:**
+   - the limiter fixes remove the only measured distortion;
+   - keeping Off's centre removes the comb, the measured candidate for the
+     raspiness.
+3. **Clarity and bass definition:** keeping Off's centre also removes the
+   centred low-mid build-up, and cuts 200 Hz late energy by 2.6 dB.
+4. **Genuine 3D:** keeping Off's centre gives up the virtual speakers for
+   centred sound: it is heard inside the head, as in Off. Side and
+   one-sided sound keep the stage. A direction-based renderer (§8 item 5)
+   would address the side comb too. 3D presentation cannot be measured
+   offline.
+
+Engine candidates:
+- **A. Limiter fixes.** Off's-peak ceiling and a 2 ms look-ahead. Low risk.
+- **B. Keep Off's centre.** With the room, a 10 ms detector and the bounded
+  whole-top make-up, as a new flag with its own checkbox, like keep Off's
+  bass.
+- **C. A blind test that plays what Fixed plays.**
+
+None of this is heard yet.

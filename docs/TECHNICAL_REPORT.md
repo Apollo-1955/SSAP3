@@ -788,7 +788,9 @@ baseline before any further DSP change. Details are in
     (Off about 0.1);
   - bass group delay 7.6 ms at 60 Hz (4.4 ms of it from centred bass);
   - 18–23.5 kHz about −8 dB;
-  - make-up gain modulation at −65 to −73 dB THD+N.
+  - ~~make-up gain modulation at −65 to −73 dB THD+N~~ (withdrawn
+    2026-12-08: a 2 s, unwindowed measurement while the make-up was still
+    settling; §5.16).
 - **Research:** listening studies and reviews often prefer plain stereo to
   binaural renders, Apple's Spatialize Stereo included. Head tracking, which
   this PC cannot provide, is the main driver of preference.
@@ -915,8 +917,14 @@ record. "Without" is the same settings minus flag 16, which is engine
 | ILD of a left-only source, 63 Hz octave | 0.2 | 38.2 |
 | Centred pink noise, 250/500 Hz octaves | +1.7/+1.5 | +1.0/+1.3 |
 | Bass group delay at 60 Hz, room 0 (3.17 ms with neither) | 7.59 ms | 1.87 ms |
-| THD+N, 60 Hz tone | −72.9 | −95.8 |
-| THD+N, 1 kHz tone | −65.1 | −65.0 |
+| THD+N, 60 Hz tone | ~~−72.9~~ | ~~−95.8~~ |
+| THD+N, 1 kHz tone | ~~−65.1~~ | ~~−65.0~~ |
+
+The two THD+N rows are withdrawn (2026-12-08): the test rendered 2 s with
+no window, while the make-up was still settling, and read that slow change as
+distortion. Measured properly (12 s, Blackman-Harris) Fixed is at −138 to
+−144 dB on tones at −12 dBFS. The one real product is the limiter on a
+near-full-scale tone (§5.16).
 
 The "minus centred bass" row equals the full setting, which confirms the
 engine skips centred bass while keep Off's bass is on. The Classic renderer
@@ -939,6 +947,43 @@ flags are now 30.
 
 **Not verified on hardware yet.** Whether it now sounds as good as Off is
 for the owner to judge.
+
+### 5.16 Quality against Off after 2.11.0 (2026-12-08, tools only)
+
+**Owner's brief:** match Off's loudness and bass, then, in that order,
+remove distortion and raspiness, improve clarity and bass definition, and
+improve real 3D presentation. Find the causes rather than adding EQ. **User
+report** (the settings heard are not stated): the bass "sounds rough and
+unclear", and the sound is "raspy, rough, and unclear".
+
+**Method (Simulated):** PunchLab `quality` and `fixes`, run on an identical
+copy of the installed DLL with the saved record (Classic, ±38°, room 1,
+flags 18). The full tables are in `docs/BASELINE_REPORT.md` §10.
+
+- **Already met:** loudness 0.0 LU, and 20–250 Hz within 0.1 dB of Off by
+  energy and by tone burst.
+- **Ruled out:** harmonics, intermodulation, and slow or block-rate gain
+  modulation are all below −147 dB at normal levels. There is no pre-echo,
+  and bass decay below 125 Hz is the same as Off's.
+- **Found:**
+  - the two-speaker comb on centred sound (11.2 dB peak to peak, −4.8 dB at
+    1.25 kHz) and on side sound;
+  - centred low mids +2.7 dB (match tone acts only with Measured);
+  - late energy at 200 and 315 Hz 11 and 23.5 dB above Off's;
+  - on a loud master, the limiter acting 40.6 % of the time with an instant
+    attack.
+- **Corrected:** the baseline's THD+N of −65 to −73 dB was the test itself
+  (a 2 s render, no window). It is now −138 to −144 dB (`Baseline.Thd`
+  renders 12 s with a Blackman-Harris window).
+- **Prototyped, not built:**
+  - keeping Off's centre above the split: centred ripple 11.2 → 1.5 dB;
+  - a look-ahead limiter: THD of a −1 dBFS tone −67 → −163 dB;
+  - a ceiling that follows Off's own peak: limiter activity 40.6 → 34–35 %.
+  - Costs and candidates are in the baseline report §10.
+- **Known (vault G16), restated:** the level-matched listening test turns off
+  match loudness and keep Off's bass (`ssap3_spatializer.cpp`, `keepBass`
+  and `makeup` both require `!state.levelMatch`). It therefore does not play
+  what Fixed plays.
 
 ## 6. Security
 

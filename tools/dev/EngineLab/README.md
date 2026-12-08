@@ -44,6 +44,28 @@ PunchLab modes:
   steady sines, and last the quantities the engine's smoke test checks.
   The replay matches the engine within 7e-4 from 12 s on; the first seconds
   differ because the engine fades the stage in over 25 ms.
+- `quality [state file] [earlier state file]` (`Quality.cs`): what the
+  frequency response does not show, for Off, your settings, your settings
+  minus each module, the other renderer and the earlier settings.
+  - Loudness and five bands on the test music and a loud master.
+  - Steady centred sines (12 s each, bin-centred, Blackman-Harris): the
+    fundamental's level, harmonics, slow and block-rate gain modulation.
+  - Intermodulation: SMPTE, twin tone, and the music's bass notes.
+  - Limiter activity by a scale test: everything before the limiter is
+    linear or scale-invariant, so render(x) − 2·render(x/2) is what the
+    limiter did.
+  - The H1 response to centred, left and side pink noise with its ripple,
+    and the non-coherent share per octave.
+  - Bass tone bursts (decay, late energy, pre-echo), and the room
+    (direct-to-room ratio by band, T20, strongest arrivals).
+- `fixes [state file] [earlier state file]` (`Fixes.cs`): candidate fixes in
+  C# around the real engine, measured with the quality tests. These are
+  keep Off's centre (with or without the room, 30 or 10 ms detector,
+  make-up on the staged part or the whole top), the centre from 0°, and
+  limiter variants (Off's peak as ceiling, 2 ms look-ahead, both). It first
+  checks that replaying the engine's limiter on 2·render(x/2) gives the
+  engine's output. `PUNCHLAB_ONLY="a,b"` limits it to the variants whose
+  names contain those strings.
 
 Simulated input only. These measure the engine, not what anyone hears.
 
@@ -56,6 +78,8 @@ dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3S
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" adaptive
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" baseline "$env:TEMP\saved-record.bin"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" keepbass "$env:TEMP\saved-record.bin"
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" quality "$env:TEMP\saved-record.bin"
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" fixes "$env:TEMP\saved-record.bin"
 dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h
 dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h 30,60,90 -30,0,30
 ```
@@ -98,3 +122,24 @@ pure delay. `docs/TECHNICAL_REPORT.md` §5.15.
 record gives the same picture: crest −0.4, click −1.0 dB, IACC at 63 Hz
 0.11, bass group delay 1.87 ms; with flag 16 removed the output is 2.10.0's
 (crest −1.5, click −1.6 dB).
+
+## Quality against Off (2026-12-08, installed 2.11.0)
+
+`quality` and `fixes` were run with the saved record (Classic, ±38°, room 1,
+flags 18). The full tables are in `docs/BASELINE_REPORT.md` §10.
+
+- **Met:** loudness 0.0 LU, and the bass within 0.1 dB of Off. Harmonics,
+  intermodulation and gain modulation are below −147 dB at normal levels.
+- **Found:**
+  - the two-speaker comb on centred sound (11.2 dB peak to peak);
+  - centred low mids +2.7 dB;
+  - late energy at 200–315 Hz 11–23 dB above Off's;
+  - the limiter acting on 40.6 % of a loud master.
+- **Prototyped:**
+  - keep Off's centre (with the room, a 10 ms detector, and the whole-top
+    make-up within 1.5 dB): centred ripple 1.5 dB, 250 Hz +0.5 dB, the
+    music's balance within 0.1 dB of the engine's;
+  - a 2 ms look-ahead with Off's peak as the ceiling: limiter THD −67 →
+    −163 dB.
+- **Corrected:** the baseline's THD+N of −65 dB was the test itself (2 s, no
+  window). `Baseline.Thd` now renders 12 s with a Blackman-Harris window.
