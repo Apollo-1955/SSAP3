@@ -60,8 +60,8 @@ public sealed record SoundstageSettings
 
     /// <summary>
     /// Brings the spatial output to the loudness of the unprocessed input
-    /// (K-weighted, measured on the music), with a peak limiter at -1 dBFS
-    /// (engine 2.9.0). Without it Fixed plays about 6 dB below Off, which
+    /// (K-weighted, measured on the music), with a peak limiter (engine 2.9.0;
+    /// at -0.3 dBFS from engine 2.10.0). Without it Fixed plays about 6 dB below Off, which
     /// sounds thinner and less punchy. On by default; settings saved before it
     /// existed load with it on.
     /// </summary>
@@ -74,6 +74,15 @@ public sealed record SoundstageSettings
     /// before it existed load with it on.
     /// </summary>
     public bool VoiceFocus { get; init; } = true;
+
+    /// <summary>
+    /// Measured renderer: takes out the extra bass that centred sound (kick,
+    /// bass, vocals) gets from the virtual speaker pair, up to 3 dB below
+    /// about 440 Hz at ±30°, as much as the bass is common to both channels,
+    /// so the stage keeps Off's balance of bass to treble (engine 2.10.0).
+    /// On by default; settings saved before it existed load with it on.
+    /// </summary>
+    public bool MatchTone { get; init; } = true;
 
     /// <summary>The value the engine receives at offset 52: 0 when bass is not centred.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -92,6 +101,7 @@ public sealed record SoundstageSettings
         BassCrossoverHz = Clamp(BassCrossoverHz, MinBassCrossover, MaxBassCrossover, DefaultBassCrossover),
         MatchLoudness = MatchLoudness,
         VoiceFocus = VoiceFocus,
+        MatchTone = MatchTone,
     };
 
     private static float Clamp(float value, float minimum, float maximum, float fallback) =>
@@ -151,8 +161,9 @@ public static class SoundstagePresets
     /// Classic renderer reproduces it; the engine's smoke test compares the two
     /// against a copy of the upstream code. Unlike the other presets this one
     /// also selects the renderer, because the original only had that one.
-    /// It also turns off match loudness and voice focus (engine 2.9.0), which
-    /// upstream did not have, so the output is upstream's, level included.
+    /// It also turns off match loudness and voice focus (engine 2.9.0) and
+    /// match tone (engine 2.10.0), which upstream did not have, so the output
+    /// is upstream's, level included.
     /// The crossover setting is kept for when centred bass is switched back on.
     /// </summary>
     public static SoundstageSettings Original(SoundstageSettings current) => (current ?? SoundstageSettings.Default) with
@@ -166,5 +177,6 @@ public static class SoundstagePresets
         KeepBassCentred = false,
         MatchLoudness = false,
         VoiceFocus = false,
+        MatchTone = false,
     };
 }

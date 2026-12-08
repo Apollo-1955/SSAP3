@@ -109,6 +109,8 @@ public partial class SettingsWindow : Window
         MatchLoudnessCheck.IsChecked = stage.MatchLoudness;
         VoiceFocusCheck.IsChecked = stage.VoiceFocus;
         VoiceFocusCheck.IsEnabled = stage.Renderer == SpatialRenderer.Measured;
+        MatchToneCheck.IsChecked = stage.MatchTone;
+        MatchToneCheck.IsEnabled = stage.Renderer == SpatialRenderer.Measured;
         HeadTrackingCheck.IsChecked = settings.HeadTrackingEnabled;
         DriftCheck.IsChecked = settings.DriftCorrection;
         InvertYawCheck.IsChecked = settings.InvertYaw;
@@ -149,9 +151,11 @@ public partial class SettingsWindow : Window
             BassCrossoverHz = (float)CrossoverSlider.Value,
             MatchLoudness = MatchLoudnessCheck.IsChecked == true,
             VoiceFocus = VoiceFocusCheck.IsChecked == true,
+            MatchTone = MatchToneCheck.IsChecked == true,
         }.Sanitized();
         CrossoverSlider.IsEnabled = BassCentredCheck.IsChecked == true;
         VoiceFocusCheck.IsEnabled = RendererClassicRadio.IsChecked != true;
+        MatchToneCheck.IsEnabled = RendererClassicRadio.IsChecked != true;
         _owner.ApplySettings();
         UpdateLabels();
         DrawRoom(_owner.LatestSnapshot?.Pose.YawDegrees ?? 0f);

@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 // virtual speaker pair, per frequency, from the HRIR table in ssap3_hrir_data.h:
 // T(f) = 10 log10((|Hn|^2 + |Hf|^2) / |Hn + Hf|^2), 1/3-octave smoothed. The stage EQ
 // is the same for both and cancels. Then a low-shelf fit of T per speaker azimuth.
-// Usage: midmodel <ssap3_hrir_data.h>
+// Usage: midmodel <ssap3_hrir_data.h> [azimuths, e.g. 10,30,90] [elevations, e.g. -30,0,30]
 var inv = CultureInfo.InvariantCulture;
 var header = File.ReadAllText(args[0]);
 const double SourceRate = 44100.0;
@@ -60,11 +60,13 @@ double[] Smooth(double[] p, double width) => freqs.Select((_, i) => Enumerable.R
 int[] azimuths = args.Length > 1 ? args[1].Split(',').Select(int.Parse).ToArray() : new[] { 10, 20, 30, 40, 50, 60, 80, 90 };
 Console.WriteLine($"{entries.Count} entries. T(f) = power sum over coherent sum, dB (negative: centred sound is louder)");
 var show = new[] { 31.5, 63, 125, 250, 400, 630, 800, 1000, 1250, 1600, 2000, 3150, 5000, 8000 };
-Console.WriteLine("  az  " + string.Concat(show.Select(c => $"{(c >= 1000 ? $"{c / 1000:0.##}k" : $"{c:0.#}"),7}")) + "   shelf fit (f, Q, dB, rms)");
+Console.WriteLine(" el  az  " + string.Concat(show.Select(c => $"{(c >= 1000 ? $"{c / 1000:0.##}k" : $"{c:0.#}"),7}")) + "   shelf fit (f, Q, dB, rms)");
+int[] elevations = args.Length > 2 ? args[2].Split(',').Select(int.Parse).ToArray() : new[] { 0 };
+foreach (var el in elevations)
 foreach (var az in azimuths)
 {
-    var index = entries.FindIndex(e => e.El == 0 && e.Az == az);
-    if (index < 0) { Console.WriteLine($"  {az}: no entry"); continue; }
+    var index = entries.FindIndex(e => e.El == el && e.Az == az);
+    if (index < 0) { Console.WriteLine($"{el,3} {az,2}: no entry"); continue; }
     var near = Place(entries[index].R, onsets[index].R); // left ear from -az = right ear from +az
     var far = Place(entries[index].L, onsets[index].L);  // left ear from +az
     var power = freqs.Select(f => At(near, f).Magnitude * At(near, f).Magnitude + At(far, f).Magnitude * At(far, f).Magnitude).ToArray();
@@ -84,9 +86,10 @@ foreach (var az in azimuths)
             var err = Math.Sqrt(band.Average(i => Math.Pow(t[i] - ShelfDb(f0, q, -3.0, freqs[i]), 2)));
             if (err < best) { best = err; fit = (f0, q); }
         }
-    double lateral = az * Math.PI / 180;
+    // Lateral angle: the angle from the median plane, which sets the interaural delay.
+    double lateral = Math.Asin(Math.Sin(az * Math.PI / 180) * Math.Cos(el * Math.PI / 180));
     double woodworth = lateral + Math.Sin(lateral);
-    Console.WriteLine($"  {az,2}  " + string.Concat(show.Select(c => $"{TAt(c),7:F1}")) + string.Format(inv, "   {0,6:0} Hz Q {1:0.00} rms {2:0.00} to {3:0} Hz; f x (th + sin th) = {4:0}", fit.F, fit.Q, best, freqs[top], fit.F * woodworth));
+    Console.WriteLine($"{el,3} {az,2}  " + string.Concat(show.Select(c => $"{TAt(c),7:F1}")) + string.Format(inv, "   {0,6:0} Hz Q {1:0.00} rms {2:0.00} to {3:0} Hz; f x (th + sin th) = {4:0}", fit.F, fit.Q, best, freqs[top], fit.F * woodworth));
 }
 
 static double ShelfDb(double f0, double q, double gainDb, double f)

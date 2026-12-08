@@ -74,8 +74,11 @@ public static class SharedStateLayout
     /// <summary>Flag bit (engine 2.9.0): measured renderer, centred sound from a speaker straight ahead.</summary>
     public const uint VoiceFocusFlag = 4;
 
+    /// <summary>Flag bit (engine 2.10.0): measured renderer, take out the pair's centred-bass build-up.</summary>
+    public const uint MatchToneFlag = 8;
+
     /// <summary>Every flag bit the engine accepts; it rejects a record with any other.</summary>
-    public const uint KnownFlags = LevelMatchFlag | MatchLoudnessFlag | VoiceFocusFlag;
+    public const uint KnownFlags = LevelMatchFlag | MatchLoudnessFlag | VoiceFocusFlag | MatchToneFlag;
 
     /// <summary>
     /// Writes the payload (everything except the sequence word) into <paramref name="record"/>.
@@ -115,7 +118,8 @@ public static class SharedStateLayout
         BinaryPrimitives.WriteSingleLittleEndian(record[SpeakerElevationOffset..], stage.SpeakerElevationDegrees);
         var flags = (state.LevelMatched ? LevelMatchFlag : 0u) |
             (stage.MatchLoudness ? MatchLoudnessFlag : 0u) |
-            (stage.VoiceFocus ? VoiceFocusFlag : 0u);
+            (stage.VoiceFocus ? VoiceFocusFlag : 0u) |
+            (stage.MatchTone ? MatchToneFlag : 0u);
         BinaryPrimitives.WriteUInt32LittleEndian(record[FlagsOffset..], flags);
         record[(FlagsOffset + 4)..RecordSize].Clear();
     }
@@ -166,6 +170,7 @@ public static class SharedStateLayout
             BassCrossoverHz = crossover > 0f ? crossover : SoundstageSettings.DefaultBassCrossover,
             MatchLoudness = (flags & MatchLoudnessFlag) != 0,
             VoiceFocus = (flags & VoiceFocusFlag) != 0,
+            MatchTone = (flags & MatchToneFlag) != 0,
         };
         writerTickMs = BinaryPrimitives.ReadUInt64LittleEndian(record[WriterTickOffset..]);
         state = new SpatialEngineState(mode, tracking, orientation, stage, (flags & LevelMatchFlag) != 0);

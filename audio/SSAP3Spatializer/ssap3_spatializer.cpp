@@ -38,8 +38,10 @@
 // thinner and less punchy. The engine measures the K-weighted loudness of
 // the input and of the rendered stage over about 3 s, and scales the
 // rendered stage by the ratio (-6 to +12 dB, gliding). A stereo-linked peak
-// limiter (-1 dBFS, instant attack, 80 ms release) then catches the peaks
-// that would otherwise clip. Off is still bit-exact.
+// limiter (instant attack, 80 ms release) then catches the peaks that would
+// otherwise clip. Its ceiling is -0.3 dBFS from engine 2.10.0 (-1 dBFS in
+// 2.9.0), close to the peaks of a loud master, which Off plays as they are;
+// on such a master it is busy about half as often. Off is still bit-exact.
 //
 // Voice focus (engine 2.9.0, flag bit 2, measured renderer): a centred
 // voice played through two virtual speakers reaches each ear twice, about
@@ -51,6 +53,20 @@
 // the pair and has its own fitted correction (kCentreEq), so it has the
 // pair's tone without the comb; the rest stays on the pair. Hard-panned or
 // uncorrelated sound is left where it is.
+//
+// Match tone (engine 2.10.0, flag bit 3, measured renderer): at low
+// frequency both ears hear the two virtual speakers almost in phase, so a
+// centred sound (L = R: kick, bass, vocals) adds as amplitudes and comes out
+// 3 dB louder than wide or one-sided sound, which adds as powers. The stage
+// EQ is fitted to the power sum, so the stage's bass was 3 dB heavy on
+// centred material compared with Off. The engine measures the share of the
+// bass that both pair channels carry, s = 2<LR> / (<LL> + <RR>) below the
+// corner over 100 ms, and applies that much of a -3.01 dB low shelf to the
+// pair's mid: the low-frequency mid gain is 1 / sqrt(1 + s), which is exact
+// for any mix of centred and uncorrelated bass. The corner (about 440 Hz at
+// +-30 degrees) follows the speakers' lateral angle, from shelf fits to the
+// measured responses (tools/dev/EngineLab/MidModel). Both pair channels get
+// the same correction, so the side and the classic renderer are unchanged.
 
 // Also passed on the command line; repeated so every build of this file is safe
 // from the windows.h min/max macros.
@@ -134,8 +150,19 @@ constexpr double kMakeupSeconds = 3.0;
 constexpr double kMakeupMinGain = 0.5; // -6 dB
 constexpr double kMakeupMaxGain = 4.0; // +12 dB
 constexpr double kMakeupGainTau = 0.15;
-constexpr float kLimiterCeiling = 0.891f; // -1 dBFS
+constexpr float kLimiterCeiling = 0.966f; // -0.3 dBFS (engine 2.9.0: 0.891, -1 dBFS)
 constexpr float kLimiterReleaseSeconds = 0.08f;
+// Match tone: the centred-bass shelf, its corner by lateral angle, and how
+// the share of centred bass is measured.
+constexpr double kMatchToneShelfDb = -3.0102999566398120; // a gain of exactly 1 / sqrt(2)
+constexpr double kMatchToneShelfQ = 0.65;
+// (1 - 1 / sqrt(2))^-1: scales 1 - 1 / sqrt(1 + s) to the share of the shelf applied.
+constexpr double kMatchToneScale = 3.4142135623730950;
+constexpr double kMatchToneSeconds = 0.1;
+// Fitted shelf corners (Hz) at lateral angles of 10, 20, ... 90 degrees
+// (MidModel on ssap3_hrir_data.h, elevation 0; Q 0.55-0.70, 0.09-0.18 dB rms).
+constexpr std::array<double, 9> kMatchToneCorners{1554.0, 755.0, 436.0, 336.0, 275.0, 245.0, 218.0, 206.0, 212.0};
+constexpr float kMatchToneStageEpsilon = 0.01f; // degrees; a smaller stage move keeps the filters
 // Voice focus: band, similarity averaging, and the centre level range.
 constexpr double kVoiceFocusCrossover = 700.0;
 constexpr double kVoiceFocusSeconds = 0.03;
@@ -299,6 +326,7 @@ struct ValidatedState
     bool levelMatch = false;
     bool matchLoudness = false; // engine 2.9.0
     bool voiceFocus = false;    // engine 2.9.0
+    bool matchTone = false;     // engine 2.10.0
 };
 
 using BiquadState = std::array<double, 2>; // transposed direct form II: z1, z2
@@ -324,6 +352,7 @@ enum class BiquadKind
     LowPass,
     HighPass,
     HighShelf,
+    LowShelf,
 };
 
 // RBJ audio-EQ-cookbook designs, normalised so a0 = 1. The frequency is
@@ -367,6 +396,18 @@ Biquad DesignBiquad(BiquadKind kind, double frequency, double q, double gainDb, 
         a0 = (a + 1.0) - (a - 1.0) * cosine + root;
         a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosine);
         a2 = (a + 1.0) - (a - 1.0) * cosine - root;
+        break;
+    }
+    case BiquadKind::LowShelf:
+    {
+        const double a = std::pow(10.0, gainDb / 40.0);
+        const double root = 2.0 * std::sqrt(a) * alpha;
+        b0 = a * ((a + 1.0) - (a - 1.0) * cosine + root);
+        b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosine);
+        b2 = a * ((a + 1.0) - (a - 1.0) * cosine - root);
+        a0 = (a + 1.0) + (a - 1.0) * cosine + root;
+        a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosine);
+        a2 = (a + 1.0) + (a - 1.0) * cosine - root;
         break;
     }
     }
@@ -628,6 +669,7 @@ bool Ssap3ValidateState(const ssap3::SharedStateV2& snapshot, ValidatedState& re
     result.levelMatch = (snapshot.flags & ssap3::kStateFlagLevelMatch) != 0;
     result.matchLoudness = (snapshot.flags & ssap3::kStateFlagMatchLoudness) != 0;
     result.voiceFocus = (snapshot.flags & ssap3::kStateFlagVoiceFocus) != 0;
+    result.matchTone = (snapshot.flags & ssap3::kStateFlagMatchTone) != 0;
     result.stage.speakerAzimuth = snapshot.speakerAzimuthDegrees;
     result.stage.speakerDistance = snapshot.speakerDistanceMeters;
     result.stage.speakerElevation = snapshot.speakerElevationDegrees;
@@ -693,7 +735,7 @@ public:
         effect_.ioRatio = 1.0f;
         effect_.object = this;
         effect_.uniqueId = kSsap3UniqueId;
-        effect_.version = 0x00020900;
+        effect_.version = 0x00020A00;
         effect_.processReplacing = ProcessReplacing;
         ResetDsp();
     }
@@ -765,7 +807,7 @@ private:
             CopyText(pointer, "SSAP3 contributors", 64);
             return 1;
         case effGetVendorVersion:
-            return 20900;
+            return 21000;
         case effCanDo:
             if (pointer == nullptr)
             {
@@ -890,6 +932,19 @@ private:
             focusPrimed_ = true;
         }
 
+        // Match tone fades the same way; its corner follows the stage.
+        const float targetTone = state.matchTone ? 1.0f : 0.0f;
+        if (!tonePrimed_)
+        {
+            toneBlend_ = targetTone;
+            tonePrimed_ = true;
+        }
+        if (!(std::abs(state.stage.speakerAzimuth - toneAzimuth_) <= kMatchToneStageEpsilon) ||
+            !(std::abs(state.stage.speakerElevation - toneElevation_) <= kMatchToneStageEpsilon))
+        {
+            ConfigureMatchTone(state.stage.speakerAzimuth, state.stage.speakerElevation);
+        }
+
         // Match loudness is off during a level-matched listening test, which
         // compares the variants at equal loudness by itself.
         const bool makeup = state.matchLoudness && !state.levelMatch;
@@ -1007,8 +1062,22 @@ private:
             }
             const float centre = ExtractCentre(cleanLeft, cleanRight);
             delayCentre_[writeIndex_] = ApplyCentreEq(centre);
-            delaySideLeft_[writeIndex_] = cleanLeft - centre;
-            delaySideRight_[writeIndex_] = cleanRight - centre;
+            const float pairLeft = cleanLeft - centre;
+            const float pairRight = cleanRight - centre;
+
+            // Match tone: the same cut on both pair channels changes only
+            // their mid. With match tone off it is exactly 0.
+            if (toneBlend_ < targetTone)
+            {
+                toneBlend_ = std::min(targetTone, toneBlend_ + mixStep);
+            }
+            else if (toneBlend_ > targetTone)
+            {
+                toneBlend_ = std::max(targetTone, toneBlend_ - mixStep);
+            }
+            const float toneCut = MatchToneCut(pairLeft, pairRight);
+            delaySideLeft_[writeIndex_] = pairLeft - toneCut;
+            delaySideRight_[writeIndex_] = pairRight - toneCut;
 
             // Measured renderer: HRIR convolution, then the stage timbre correction.
             std::array<float, 2> measured{};
@@ -1257,6 +1326,97 @@ private:
         focusHighPass_ = DesignBiquad(BiquadKind::HighPass, kVoiceFocusCrossover, 0.7071067811865476, 0.0, rate);
         focusLowPass_ = DesignBiquad(BiquadKind::LowPass, kVoiceFocusCrossover, 0.7071067811865476, 0.0, rate);
         focusAlpha_ = 1.0 - std::exp(-1.0 / (kVoiceFocusSeconds * rate));
+    }
+
+    // Match tone for a stage: the -3.01 dB mid low shelf and the band the
+    // share of centred bass is measured in (second-order Butterworth low-pass),
+    // both at the corner, and the share averaging. Runs on the dispatcher
+    // thread (rate change) or in Process when the stage moves: no allocation.
+    // Like the crossover, a change keeps the filter memory.
+    void ConfigureMatchTone(float azimuthDegrees, float elevationDegrees)
+    {
+        toneAzimuth_ = azimuthDegrees;
+        toneElevation_ = elevationDegrees;
+        const double rate = static_cast<double>(sampleRate_);
+        const double corner = MatchToneCorner(azimuthDegrees, elevationDegrees);
+        toneShelf_ = DesignBiquad(BiquadKind::LowShelf, corner, kMatchToneShelfQ, kMatchToneShelfDb, rate);
+        toneLowPass_ = DesignBiquad(BiquadKind::LowPass, corner, 0.7071067811865476, 0.0, rate);
+        toneAlpha_ = 1.0 - std::exp(-1.0 / (kMatchToneSeconds * rate));
+    }
+
+    // The shelf corner for speakers at +-azimuth and the given elevation. The
+    // build-up ends where the interaural delay turns the two arrivals out of
+    // phase, so the corner follows the lateral angle (from the median plane):
+    // the fitted corners, interpolated in log frequency; below 10 degrees
+    // (only reachable with elevation) scaled by Woodworth's theta + sin theta.
+    static double MatchToneCorner(float azimuthDegrees, float elevationDegrees)
+    {
+        constexpr double kRadians = kPiDouble / 180.0;
+        const double sine = std::sin(std::abs(static_cast<double>(azimuthDegrees)) * kRadians) *
+            std::cos(static_cast<double>(elevationDegrees) * kRadians);
+        const double lateral = std::asin(std::clamp(sine, 0.0, 1.0)) / kRadians;
+        if (!std::isfinite(lateral))
+        {
+            return kMatchToneCorners[2];
+        }
+        if (lateral < 10.0)
+        {
+            const auto woodworth = [](double degrees)
+            {
+                const double radians = degrees * kPiDouble / 180.0;
+                return radians + std::sin(radians);
+            };
+            return kMatchToneCorners[0] * woodworth(10.0) / woodworth(std::max(lateral, 5.0));
+        }
+        const double position = std::min((lateral - 10.0) / 10.0, 8.0);
+        const std::size_t index = std::min(static_cast<std::size_t>(position), std::size_t{7});
+        const double fraction = position - static_cast<double>(index);
+        return kMatchToneCorners[index] * std::pow(kMatchToneCorners[index + 1] / kMatchToneCorners[index], fraction);
+    }
+
+    // How much match tone takes off each pair channel this sample: the share
+    // of the shelf, 1 - 1 / sqrt(1 + s) scaled to 1 at s = 1, times the mid's
+    // difference from its shelved self. The filters and averages run on every
+    // sample, so switching match tone never starts one cold.
+    float MatchToneCut(float left, float right)
+    {
+        const double lowLeft = RunBiquad(toneLowPass_, toneLowState_[0], static_cast<double>(left));
+        const double lowRight = RunBiquad(toneLowPass_, toneLowState_[1], static_cast<double>(right));
+        tonePowerLeft_ += toneAlpha_ * (lowLeft * lowLeft - tonePowerLeft_);
+        tonePowerRight_ += toneAlpha_ * (lowRight * lowRight - tonePowerRight_);
+        toneCross_ += toneAlpha_ * (lowLeft * lowRight - toneCross_);
+        const double mid = 0.5 * (static_cast<double>(left) + static_cast<double>(right));
+        const double shelved = RunBiquad(toneShelf_, toneShelfState_, mid);
+        if (!(toneBlend_ > 0.0f))
+        {
+            return 0.0f;
+        }
+
+        const double total = tonePowerLeft_ + tonePowerRight_;
+        double share = total > 1.0e-20 ? 2.0 * toneCross_ / total : 0.0;
+        if (!(share > 0.0))
+        {
+            share = 0.0;
+        }
+        else if (share > 1.0)
+        {
+            share = 1.0;
+        }
+        const double amount = (1.0 - 1.0 / std::sqrt(1.0 + share)) * kMatchToneScale;
+        const double cut = amount * static_cast<double>(toneBlend_) * (mid - shelved);
+        return std::isfinite(cut) ? static_cast<float>(cut) : 0.0f;
+    }
+
+    void ResetMatchTone()
+    {
+        for (auto& z : toneLowState_)
+        {
+            z.fill(0.0);
+        }
+        toneShelfState_.fill(0.0);
+        tonePowerLeft_ = 0.0;
+        tonePowerRight_ = 0.0;
+        toneCross_ = 0.0;
     }
 
     void ResetLevelMatch()
@@ -1857,6 +2017,9 @@ private:
         for (const auto& z : focusLowState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
         for (const auto& z : centreEqState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
         finite = finite && std::isfinite(focusPowerLeft_) && std::isfinite(focusPowerRight_) && std::isfinite(focusCross_);
+        for (const auto& z : toneLowState_) finite = finite && std::isfinite(z[0]) && std::isfinite(z[1]);
+        finite = finite && std::isfinite(toneShelfState_[0]) && std::isfinite(toneShelfState_[1]);
+        finite = finite && std::isfinite(tonePowerLeft_) && std::isfinite(tonePowerRight_) && std::isfinite(toneCross_);
         return finite && std::isfinite(levelGain_) && std::isfinite(makeupGain_) && std::isfinite(makeupTarget_) &&
             IsFinite(limiterGain_);
     }
@@ -2010,6 +2173,7 @@ private:
         }
         limiterGain_ = 1.0f;
         ResetVoiceFocus();
+        ResetMatchTone();
     }
 
     void ResetRenderState()
@@ -2021,6 +2185,7 @@ private:
         rendererPrimed_ = false;
         bassPrimed_ = false;
         focusPrimed_ = false;
+        tonePrimed_ = false;
     }
 
     void ResetDsp()
@@ -2029,6 +2194,7 @@ private:
         ConfigureCrossover(crossover_);
         ConfigureLoudnessWeighting();
         ConfigureVoiceFocus();
+        ConfigureMatchTone(toneAzimuth_, toneElevation_);
         levelGain_ = 1.0;
         makeupGain_ = 1.0;
         makeupTarget_ = 1.0;
@@ -2130,6 +2296,19 @@ private:
     double focusCross_ = 0.0;
     float focusBlend_ = 0.0f;
     bool focusPrimed_ = false;
+    // Match tone.
+    Biquad toneShelf_{};
+    BiquadState toneShelfState_{};
+    Biquad toneLowPass_{};
+    std::array<BiquadState, 2> toneLowState_{}; // [channel]
+    double toneAlpha_ = 0.0;
+    double tonePowerLeft_ = 0.0;
+    double tonePowerRight_ = 0.0;
+    double toneCross_ = 0.0;
+    float toneBlend_ = 0.0f;
+    bool tonePrimed_ = false;
+    float toneAzimuth_ = 30.0f; // the stage the filters are designed for
+    float toneElevation_ = 0.0f;
     float earlyLowPassAlpha_ = 0.0f;
     float earlyBassAlpha_ = 0.0f;
     float roomBassAlpha_ = 0.0f;

@@ -683,6 +683,26 @@ double NormalizedDifference(const std::vector<float>& reference, const std::vect
     }
     return std::sqrt(difference / std::max(energy, 1.0e-30));
 }
+
+// Output power at both ears over input power on both channels, in dB, for a
+// steady sine (room off, second half of about 1 s).
+double SineGainDb(PluginEntry entry, StateRequest request, double frequency, float leftAmplitude, float rightAmplitude)
+{
+    request.roomMix = 0.0f;
+    constexpr std::int32_t block = 256;
+    constexpr std::int32_t frames = block * 200;
+    const Buffers tone = MakeSine(frames, frequency, leftAmplitude, rightAmplitude);
+    const Buffers output = Stream(entry, tone, block, [&request](std::int32_t) { return request; });
+    const auto from = static_cast<std::size_t>(frames) / 2;
+    const auto to = static_cast<std::size_t>(frames);
+    const auto power = [from, to](const Buffers& buffers)
+    {
+        const double left = ChannelRms(buffers[0], from, to);
+        const double right = ChannelRms(buffers[1], from, to);
+        return left * left + right * right;
+    };
+    return 10.0 * std::log10(std::max(power(output), 1.0e-30) / std::max(power(tone), 1.0e-30));
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -1061,7 +1081,7 @@ int wmain(int argc, wchar_t** argv)
             const Buffers badOutput = Render(entry, badBass, input);
             Require(badOutput[0] == input[0] && badOutput[1] == input[1], "An invalid bass crossover was not rejected.");
         }
-        for (const std::uint32_t bad : {8u, 0x80000000u, 0xFFFFFFFFu})
+        for (const std::uint32_t bad : {16u, 0x80000000u, 0xFFFFFFFFu})
         {
             StateRequest badFlags = fixed;
             badFlags.flags = bad;
@@ -1199,7 +1219,7 @@ int wmain(int argc, wchar_t** argv)
 
         // ---- Match loudness (engine 2.9.0) ----
         // The rendered stage is brought to the input's K-weighted loudness,
-        // for both renderers; loud input is held at -1 dBFS by the limiter;
+        // for both renderers; loud input is held at -0.3 dBFS by the limiter;
         // Off stays bit-exact; the listening test's level match ignores it.
         double makeupMeasuredDb = 0.0;
         double makeupClassicDb = 0.0;
@@ -1226,13 +1246,17 @@ int wmain(int argc, wchar_t** argv)
             const Buffers loudOutput = Stream(entry, loud, block, [&louder](std::int32_t) { return louder; });
             Require(AllFinite(loudOutput), "Match loudness on loud input produced non-finite output.");
             makeupLoudPeak = PeakFrom(loudOutput, 0);
-            const std::string peakMessage = "The match-loudness limiter let a peak above -1 dBFS through: " + std::to_string(makeupLoudPeak) + ".";
-            Require(makeupLoudPeak <= 0.8915, peakMessage.c_str());
+            const std::string peakMessage = "The match-loudness limiter let a peak above -0.3 dBFS through: " + std::to_string(makeupLoudPeak) + ".";
+            Require(makeupLoudPeak <= 0.9661, peakMessage.c_str());
+            const std::string ceilingMessage = "The match-loudness limiter held loud input below -0.5 dBFS (ceiling not -0.3 dBFS): " +
+                std::to_string(makeupLoudPeak) + ".";
+            Require(makeupLoudPeak > 0.944, ceilingMessage.c_str());
 
             StateRequest offLouder = off;
-            offLouder.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagVoiceFocus;
+            offLouder.flags = ssap3::kStateFlagMatchLoudness | ssap3::kStateFlagVoiceFocus | ssap3::kStateFlagMatchTone;
             const Buffers offOutput = Render(entry, offLouder, noise);
-            Require(offOutput[0] == noise[0] && offOutput[1] == noise[1], "Off is not bit-exact with match loudness and voice focus selected.");
+            Require(offOutput[0] == noise[0] && offOutput[1] == noise[1],
+                "Off is not bit-exact with match loudness, voice focus and match tone selected.");
 
             // Fixed with match loudness, then Off: bit-exact again after the fade.
             const Buffers backToOff = Stream(entry, noise, block, [&](std::int32_t index) { return index < 200 ? louder : off; });
@@ -1327,6 +1351,91 @@ int wmain(int argc, wchar_t** argv)
                 "Switching voice focus produced a step (click).");
         }
 
+        // ---- Match tone (engine 2.10.0) ----
+        // Without it a centred low tone reaches the two ears about 3 dB louder
+        // than the same tone on one channel (the pair's two arrivals add in
+        // phase). With it the two match, at any stage; a centred tone above
+        // the corner, one channel alone, uncorrelated stereo and the classic
+        // renderer are unchanged or nearly so, and switching it does not click.
+        double toneExcessOff = 0.0;
+        double toneExcessOn = 0.0;
+        double toneWorstOn = 0.0;
+        double toneHighChange = 0.0;
+        double toneUncorrelatedChange = 0.0;
+        {
+            StateRequest matched = fixed;
+            matched.flags = ssap3::kStateFlagMatchTone;
+            const auto excess = [&entry](const StateRequest& request, double frequency)
+            {
+                return SineGainDb(entry, request, frequency, 0.2f, 0.2f) - SineGainDb(entry, request, frequency, 0.2f, 0.0f);
+            };
+            toneExcessOff = excess(fixed, 60.0);
+            toneExcessOn = excess(matched, 60.0);
+            const std::string buildUp = "A centred 60 Hz tone is not at least 2 dB louder than a one-sided one without match tone: " +
+                std::to_string(toneExcessOff) + " dB.";
+            Require(toneExcessOff > 2.0, buildUp.c_str());
+            toneWorstOn = std::max(std::abs(toneExcessOn), std::abs(excess(matched, 300.0)));
+            for (const auto& [azimuth, elevation] : {std::pair{60.0f, 20.0f}, std::pair{10.0f, -30.0f}, std::pair{90.0f, 0.0f}})
+            {
+                StateRequest other = matched;
+                other.speakerAzimuth = azimuth;
+                other.speakerElevation = elevation;
+                toneWorstOn = std::max(toneWorstOn, std::abs(excess(other, 60.0)));
+            }
+            const std::string balance = "With match tone a centred low tone (60 Hz at four stages, 300 Hz at +-30 degrees) is 0.5 dB or more "
+                "from a one-sided one: worst " + std::to_string(toneWorstOn) + " dB (60 Hz at +-30: " + std::to_string(toneExcessOn) + " dB).";
+            Require(toneWorstOn < 0.5, balance.c_str());
+
+            toneHighChange = SineGainDb(entry, matched, 3000.0, 0.2f, 0.2f) - SineGainDb(entry, fixed, 3000.0, 0.2f, 0.2f);
+            const std::string high = "Match tone changed a centred 3 kHz tone by 0.3 dB or more: " + std::to_string(toneHighChange) + " dB.";
+            Require(std::abs(toneHighChange) < 0.3, high.c_str());
+
+            constexpr std::int32_t block = 480;
+            Buffers leftOnly = MakeNoise(48000, 0.1f);
+            std::fill(leftOnly[1].begin(), leftOnly[1].end(), 0.0f);
+            const Buffers leftOff = Stream(entry, leftOnly, block, [&fixed](std::int32_t) { return fixed; });
+            const Buffers leftOn = Stream(entry, leftOnly, block, [&matched](std::int32_t) { return matched; });
+            Require(leftOff[0] == leftOn[0] && leftOff[1] == leftOn[1], "Match tone changed a source on one channel only.");
+
+            const Buffers wide = MakeNoise(48000 * 2, 0.1f);
+            const Buffers wideOff = Stream(entry, wide, block, [&fixed](std::int32_t) { return fixed; });
+            const Buffers wideOn = Stream(entry, wide, block, [&matched](std::int32_t) { return matched; });
+            toneUncorrelatedChange = NormalizedDifference(wideOff[0], wideOn[0]);
+            const std::string wideChange = "Match tone changed uncorrelated stereo by 5 % or more: " + std::to_string(toneUncorrelatedChange) + ".";
+            Require(toneUncorrelatedChange < 0.05, wideChange.c_str());
+
+            StateRequest classic = fixed;
+            classic.renderer = 1;
+            StateRequest classicMatched = classic;
+            classicMatched.flags = ssap3::kStateFlagMatchTone;
+            const Buffers classicOff = Stream(entry, wide, block, [&classic](std::int32_t) { return classic; });
+            const Buffers classicOn = Stream(entry, wide, block, [&classicMatched](std::int32_t) { return classicMatched; });
+            Require(classicOff[0] == classicOn[0] && classicOff[1] == classicOn[1], "Match tone changed the classic renderer.");
+
+            // Switching it fades (no click), on a centred source.
+            constexpr std::int32_t toggleBlock = 256;
+            StateRequest still = fixed;
+            still.roomMix = 0.0f;
+            Buffers tones = MakeTones(toggleBlock * 96);
+            tones[1] = tones[0];
+            float baseline = 0.0f;
+            for (const std::uint32_t flags : {0u, ssap3::kStateFlagMatchTone})
+            {
+                still.flags = flags;
+                const Buffers output = Stream(entry, tones, toggleBlock, [&still](std::int32_t) { return still; });
+                baseline = std::max(baseline, MaxStepBoth(output, static_cast<std::size_t>(toggleBlock) * 16));
+            }
+            StateRequest switching = still;
+            const Buffers switched = Stream(entry, tones, toggleBlock, [&switching](std::int32_t index)
+            {
+                switching.flags = (index / 32) % 2 == 0 ? 0u : ssap3::kStateFlagMatchTone;
+                return switching;
+            });
+            Require(AllFinite(switched), "Switching match tone produced non-finite output.");
+            Require(MaxStepBoth(switched, static_cast<std::size_t>(toggleBlock) * 16) < baseline * 1.3f,
+                "Switching match tone produced a step (click).");
+        }
+
         // Real-time headroom: 10 s at 48 kHz in 10 ms blocks with the head
         // turning continuously (filters rebuilt and crossfaded every block),
         // centred bass on and the level match running (the heaviest case).
@@ -1338,7 +1447,7 @@ int wmain(int argc, wchar_t** argv)
             Buffers output{std::vector<float>(tones[0].size()), std::vector<float>(tones[1].size())};
             StateRequest moving = tracked;
             moving.bassCrossover = 120.0f;
-            moving.flags = ssap3::kStateFlagLevelMatch | ssap3::kStateFlagVoiceFocus;
+            moving.flags = ssap3::kStateFlagLevelMatch | ssap3::kStateFlagVoiceFocus | ssap3::kStateFlagMatchTone;
             WriteState(moving);
             Plugin plugin(entry);
             LARGE_INTEGER frequency{};
@@ -1391,7 +1500,10 @@ int wmain(int argc, wchar_t** argv)
                   << "Voice focus: centred-source presence ripple off=" << focusRippleOff << " dB, on=" << focusRippleOn
                   << " dB; balance " << focusTone.lowestDb << " to " << focusTone.highestDb << " dB (bass " << focusTone.bassDb
                   << " dB); centred loudness change=" << focusMonoDb << " dB; uncorrelated change=" << focusUncorrelatedChange
-                  << std::endl;
+                  << std::endl
+                  << "Match tone: centred minus one-sided at 60 Hz off=" << toneExcessOff << " dB, on=" << toneExcessOn
+                  << " dB (worst of 4 stages and 300 Hz: " << toneWorstOn << " dB); centred 3 kHz change=" << toneHighChange
+                  << " dB; uncorrelated change=" << toneUncorrelatedChange << std::endl;
         return 0;
     }
     catch (const std::exception& exception)

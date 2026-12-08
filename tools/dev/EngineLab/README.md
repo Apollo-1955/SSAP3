@@ -7,7 +7,17 @@ without an audio device and without touching the live system.
 | Program | What it does |
 |---|---|
 | `PunchLab` | Loads the DLL like Equalizer APO's VST host does, gives it a **private state file** through `SSAP3_SPATIAL_STATE_PATH` (as the smoke test does), and renders synthetic test music in 480-sample blocks at 48 kHz. Reports, relative to Off: loudness, peak, six tone bands, kick level and attack click, a punch measure, the limiter's gain reduction, and the direct-to-tail ratio of drum hits |
-| `MidModel` | Reads `ssap3_hrir_data.h` and computes how much louder a centred sound is than a wide one through the speaker pair, per frequency and azimuth, then fits a low shelf to it |
+| `MidModel` | Reads `ssap3_hrir_data.h` and computes how much louder a centred sound is than a wide one through the speaker pair, per frequency, azimuth and (optionally) elevation, then fits a low shelf to it |
+
+PunchLab modes:
+- no mode: Off, Fixed and its variants, with the 2.10.0 app's flags (14). An
+  engine rejects a flag newer than itself and plays Off, so for 2.9.0 use
+  `adaptive`, or variants with flags 6 or less;
+- `tone`: per-octave tone of centred, one-sided and uncorrelated noise;
+- `proto`: the fixed mid low shelf ahead of the engine;
+- `adaptive`: match tone (engine 2.10.0) replayed in C# ahead of a 2.9.0
+  render, the output stage replayed with several limiter ceilings and
+  releases, and the quantities `spatializer_smoke.cpp` checks.
 
 Simulated input only. These measure the engine, not what anyone hears.
 
@@ -17,7 +27,9 @@ Simulated input only. These measure the engine, not what anyone hears.
 $env:PATH = "$env:LOCALAPPDATA\Microsoft\dotnet;$env:PATH"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab"
 dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" tone
+dotnet run -c Release --project tools\dev\EngineLab\PunchLab -- audio\bin\SSAP3Spatializer.dll "$env:TEMP\punchlab" adaptive
 dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h
+dotnet run -c Release --project tools\dev\EngineLab\MidModel -- audio\SSAP3Spatializer\ssap3_hrir_data.h 30,60,90 -30,0,30
 ```
 
 - The DLL is the CI artifact that `Get-SpatialEngineArtifact.ps1` unpacked and
@@ -35,3 +47,11 @@ one, because the near and far arrivals add as amplitudes below a corner of about
 With Match loudness on, the test music's bass stays at Off's level, and
 everything above about 800 Hz is 3–4 dB below Off. Details are in
 `docs/TECHNICAL_REPORT.md` §5.12.
+
+## The fix it prototyped (2026-12-08, engine 2.10.0)
+
+`adaptive` replays the correction that became match tone: centred minus
+one-sided bass goes from 2.9–3.0 dB to within 0.31 dB at five stages, and the
+test music's mid goes from −2.9 to −0.2 dB from Off. MidModel at ±10–30°
+elevation showed that the corner follows the lateral angle,
+asin(sin az · cos el), within about 15 %. `docs/TECHNICAL_REPORT.md` §5.13.

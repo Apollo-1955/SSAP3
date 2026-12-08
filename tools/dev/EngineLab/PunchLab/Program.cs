@@ -3,10 +3,12 @@
 // Fixed mode does to punch: low-end level and transients, reverb tail, limiter action,
 // tone by band and stereo width, all relative to Off.
 //
-// Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto]
-//   (no mode)  music and drum metrics for Off, Fixed and its variants
+// Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive]
+//   (no mode)  music and drum metrics for Off, Fixed and its variants (app flags 14: needs engine 2.10.0)
 //   tone       per-octave tone for centred, one-sided and uncorrelated noise
-//   proto      the proposed mid low shelf, applied ahead of the engine
+//   proto      the fixed mid low shelf, applied ahead of the engine
+//   adaptive   match tone (engine 2.10.0) prototyped ahead of a 2.9.0 render, limiter options replayed,
+//              and the quantities the engine's smoke test checks
 // The work folder gets a private state file; the live %ProgramData% record is never used.
 // See tools/dev/EngineLab/README.md.
 using System.Runtime.InteropServices;
@@ -14,7 +16,7 @@ using System.Security.Cryptography;
 
 if (args.Length < 2)
 {
-    Console.WriteLine("Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto]");
+    Console.WriteLine("Usage: PunchLab <SSAP3Spatializer.dll> <work folder> [tone | proto | adaptive]");
     return;
 }
 string dll = args[0];
@@ -32,6 +34,45 @@ if (args.Length > 2 && args[2] == "tone")
 }
 
 var music = Signals.Music(24.0, out var kicks);
+if (args.Length > 2 && args[2] == "adaptive")
+{
+    // Prototype of match tone (engine 2.10.0): the correlation-scaled mid shelf ahead of an engine render
+    // without make-up, then the output stage replayed with each limiter option, K-loudness matched to Off.
+    double theta = 30 * Math.PI / 180;
+    double corner = 455 / (theta + Math.Sin(theta));
+    Console.WriteLine($"match tone: -3.01 dB mid low shelf at {corner:0} Hz, Q 0.65, share from a {corner:0} Hz low-pass, 100 ms average");
+    var focusOnly = new StateRecord() with { Flags = 4 };
+    foreach (var (title, input) in new[] { ("Dynamic mix", music), ("Loud master", Signals.Master(music, 2.8, 0.977)) })
+    {
+        double offLoud = Analysis.KLoudness(input, 6);
+        var refM = Analysis.Measure(input, kicks, 6, null);
+        var plain = engine.Render(focusOnly, input);
+        var toned = engine.Render(focusOnly, Proto.MatchTone(input, corner, 0.65, 0.1, out double share));
+        var fixedShelf = engine.Render(focusOnly, Proto.MidShelf(input, corner, 0.65, -3.0));
+        Console.WriteLine();
+        Console.WriteLine($"{title}: dB relative to Off after the make-up gain (mean bass share {share:F2})");
+        Console.WriteLine($"  {"variant",-40}{"makeup",7}{"peak",7}{"sub",6}{"bass",6}{"lowmid",7}{"mid",6}{"pres",6}{"air",6}{"kick",6}{"click",6}{"punch",7}{"limGR",7}{"busy",6}");
+        foreach (var (name, render, ceiling, releaseSeconds) in new[]
+        {
+            ("2.9.0 (-1 dBFS, 80 ms)", plain, 0.891, 0.08),
+            ("fixed shelf (-1 dBFS, 80 ms)", fixedShelf, 0.891, 0.08),
+            ("match tone (-1 dBFS, 80 ms)", toned, 0.891, 0.08),
+            ("match tone, ceiling -0.5 dBFS", toned, 0.944, 0.08),
+            ("match tone, ceiling -0.3 dBFS", toned, 0.966, 0.08),
+            ("match tone, -1 dBFS, release 40 ms", toned, 0.891, 0.04),
+            ("match tone, -1 dBFS, release 160 ms", toned, 0.891, 0.16),
+        })
+        {
+            double makeup = Math.Pow(10, (offLoud - Analysis.KLoudness(render, 6)) / 20);
+            var output = Proto.Limit(render, makeup, ceiling, releaseSeconds, kicks, 6, out double gr, out double busy);
+            var m = Analysis.Measure(output, kicks, 6, null);
+            Console.WriteLine($"  {name,-40}{20 * Math.Log10(makeup),7:F1}{m.Peak,7:F2}{m.Sub - refM.Sub,6:F1}{m.Bass - refM.Bass,6:F1}{m.LowMid - refM.LowMid,7:F1}{m.Mid - refM.Mid,6:F1}{m.Presence - refM.Presence,6:F1}{m.Air - refM.Air,6:F1}{m.Kick - refM.Kick,6:F1}{m.Click - refM.Click,6:F1}{m.Punch - refM.Punch,7:F1}{gr,7:F1}{busy,5:F0}%");
+        }
+    }
+    Tone.Run(engine, x => Proto.MatchTone(x, corner, 0.65, 0.1, out _));
+    SmokeChecks.Run(engine, x => Proto.MatchTone(x, corner, 0.65, 0.1, out _));
+    return;
+}
 if (args.Length > 2 && args[2] == "proto")
 {
     // Prototype of a mid-only correction: a -3 dB low shelf on (L+R)/2, corner 455 / (theta + sin theta),
@@ -39,7 +80,7 @@ if (args.Length > 2 && args[2] == "proto")
     double theta = 30 * Math.PI / 180;
     double corner = 455 / (theta + Math.Sin(theta));
     Console.WriteLine($"mid shelf -3 dB at {corner:0} Hz, Q 0.65");
-    var proto = new StateRecord();
+    var proto = new StateRecord() with { Flags = 6 }; // engine 2.9.0's flags
     foreach (var (title, input) in new[] { ("Dynamic mix", music), ("Loud master", Signals.Master(music, 2.8, 0.977)) })
     {
         double offLoud = Analysis.KLoudness(input, 6);
@@ -67,16 +108,17 @@ if (args.Length > 2 && args[2] == "proto")
 var loud = Signals.Master(music, 2.8, 0.977);
 var drums = Signals.Drums(12.0, out var drumKicks, out var snares);
 
-var app = new StateRecord(); // the app's default stage: Measured, +-30, 1 m, 0, room 1, bass 120, flags 6
+var app = new StateRecord(); // the app's default stage: Measured, +-30, 1 m, 0, room 1, bass 120, flags 14
 var variants = new List<(string Name, StateRecord State)>
 {
     ("Off", app with { Mode = 0 }),
     ("Fixed (your settings)", app),
     ("  room 0", app with { Room = 0f }),
     ("  room 0.3", app with { Room = 0.3f }),
-    ("  match loudness off", app with { Flags = 4 }),
-    ("  voice focus off", app with { Flags = 2 }),
-    ("  both off (=2.8.0)", app with { Flags = 0 }),
+    ("  match loudness off", app with { Flags = app.Flags & ~2u }),
+    ("  voice focus off", app with { Flags = app.Flags & ~4u }),
+    ("  match tone off (=2.9.0)", app with { Flags = app.Flags & ~8u }),
+    ("  all off (=2.8.0)", app with { Flags = 0 }),
     ("  bass not centred", app with { Crossover = 0f }),
     ("Original (upstream)", app with { Renderer = 1, Azimuth = 38f, Crossover = 0f, Flags = 0 }),
 };
@@ -136,7 +178,9 @@ record StateRecord
     public float Room { get; init; } = 1f;
     public float Intensity { get; init; } = 1f;
     public float Crossover { get; init; } = 120f;
-    public uint Flags { get; init; } = 6;
+    // 2: match loudness, 4: voice focus (engine 2.9.0), 8: match tone (2.10.0). An engine older than a
+    // flag rejects the whole record and plays Off, so measure 2.9.0 with flags 6 or less.
+    public uint Flags { get; init; } = 14;
 
     public byte[] ToBytes()
     {
@@ -534,6 +578,176 @@ static class Proto
     {
         float g = (float)Math.Pow(10, (target - Analysis.KLoudness(x, from)) / 20);
         return x.Select(ch => ch.Select(v => v * g).ToArray()).ToArray();
+    }
+
+    public static Biquad LowShelf(double f0, double q, double gainDb)
+    {
+        double a = Math.Pow(10, gainDb / 40), w0 = 2 * Math.PI * f0 / 48000, cos = Math.Cos(w0), alpha = Math.Sin(w0) / (2 * q), root = 2 * Math.Sqrt(a) * alpha;
+        double a0 = (a + 1) + (a - 1) * cos + root;
+        return Biquad.Raw(a * ((a + 1) - (a - 1) * cos + root) / a0, 2 * a * ((a - 1) - (a + 1) * cos) / a0, a * ((a + 1) - (a - 1) * cos - root) / a0,
+            -2 * ((a - 1) + (a + 1) * cos) / a0, ((a + 1) + (a - 1) * cos - root) / a0);
+    }
+
+    // The match-tone correction as engine 2.10.0 is meant to do it: the share of the bass that both channels carry,
+    // s = 2<LR> / (<LL> + <RR>) of the low-passed input over `seconds`, sets how much of a -3.01 dB mid low shelf
+    // is applied, so the low-frequency mid gain is 1 / sqrt(1 + s): -3 dB for centred bass, 0 dB for one-sided or
+    // uncorrelated bass. Only the mid changes; both channels get the same correction.
+    public static float[][] MatchTone(float[][] x, double f0, double q, double seconds, out double meanShare)
+    {
+        var shelf = LowShelf(f0, q, -20 * Math.Log10(Math.Sqrt(2)));
+        var lowLeft = Biquad.Make("lp", f0, 0.7071);
+        var lowRight = Biquad.Make("lp", f0, 0.7071);
+        double k = 1 - Math.Exp(-1 / (seconds * 48000)), ll = 0, rr = 0, lr = 0, full = 1 - 1 / Math.Sqrt(2), shareSum = 0;
+        int n = x[0].Length;
+        var l = new float[n];
+        var r = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            double a = lowLeft.Run(x[0][i]), b = lowRight.Run(x[1][i]);
+            ll += k * (a * a - ll);
+            rr += k * (b * b - rr);
+            lr += k * (a * b - lr);
+            double total = ll + rr;
+            double s = total > 1e-20 ? Math.Clamp(2 * lr / total, 0, 1) : 0;
+            shareSum += s;
+            double amount = (1 - 1 / Math.Sqrt(1 + s)) / full;
+            double mid = 0.5 * ((double)x[0][i] + x[1][i]);
+            float cut = (float)(amount * (mid - shelf.Run(mid)));
+            l[i] = x[0][i] - cut;
+            r[i] = x[1][i] - cut;
+        }
+        meanShare = shareSum / n;
+        return new[] { l, r };
+    }
+
+    // The engine's output stage after the render: make-up gain, then a stereo-linked peak limiter with instant
+    // attack and exponential release (engine 2.9.0: ceiling 0.891, release 80 ms). Returns the mean gain
+    // reduction at the kicks (dB, first 60 ms) and the share of 5 ms windows the limiter is working in.
+    public static float[][] Limit(float[][] x, double makeup, double ceiling, double releaseSeconds, List<int> kicks, double from, out double kickGr, out double busy)
+    {
+        int n = x[0].Length;
+        var l = new float[n];
+        var r = new float[n];
+        var gains = new double[n];
+        double release = 1 - Math.Exp(-1 / (releaseSeconds * 48000)), g = 1;
+        for (int i = 0; i < n; i++)
+        {
+            double ol = x[0][i] * makeup, or = x[1][i] * makeup;
+            double peak = Math.Max(Math.Abs(ol), Math.Abs(or));
+            double limit = peak > ceiling ? ceiling / peak : 1;
+            g = limit < g ? limit : g + (limit - g) * release;
+            gains[i] = g;
+            l[i] = (float)Math.Clamp(ol * g, -1, 1);
+            r[i] = (float)Math.Clamp(or * g, -1, 1);
+        }
+        int start = (int)(from * 48000);
+        var hits = kicks.Where(k => k >= start && k + 48000 / 10 < n).ToList();
+        kickGr = hits.Average(k => Enumerable.Range(k, (int)(0.06 * 48000)).Average(i => 20 * Math.Log10(gains[i])));
+        int w = 48000 / 200, windows = 0, working = 0;
+        for (int s = start; s + w <= n; s += w, windows++)
+        {
+            double min = 1;
+            for (int i = s; i < s + w; i++) min = Math.Min(min, gains[i]);
+            if (min < 0.989) working++;
+        }
+        busy = 100.0 * working / windows;
+        return new[] { l, r };
+    }
+}
+
+// The match-tone measurements of spatializer_smoke.cpp, replayed with the prototype ahead of the engine
+// (no voice focus, so it is the same operation), to choose the smoke test's limits before CI.
+static class SmokeChecks
+{
+    const int Rate = 48000;
+
+    static float[][] Impulse(Engine engine, StateRecord state, bool both, Func<float[][], float[][]>? pre)
+    {
+        int settle = (int)Math.Ceiling(0.4 * Rate / 256) * 256, frames = 480 * 46; // whole 480-frame blocks past settle + 2048
+        var input = new[] { new float[frames], new float[frames] };
+        input[0][settle] = 0.5f;
+        if (both) input[1][settle] = 0.5f;
+        var output = engine.Render(state with { Room = 0f }, pre is null ? input : pre(input));
+        return output.Select(ch => ch.Skip(settle).Take(2048).Select(v => v * 2f).ToArray()).ToArray();
+    }
+
+    static double PowerAt(float[] x, double f)
+    {
+        double re = 0, im = 0, step = 2 * Math.PI * f / Rate;
+        for (int i = 0; i < x.Length; i++) { re += x[i] * Math.Cos(step * i); im -= x[i] * Math.Sin(step * i); }
+        return re * re + im * im;
+    }
+
+    // As StageTone in the smoke test: 1/3-octave power, relative to the 300 Hz - 3 kHz mean; mean of 40-160 Hz.
+    static double BassDb(float[] a, float[]? b)
+    {
+        var bands = new List<(double C, double P)>();
+        for (double c = 31.5; c <= 16500; c *= Math.Pow(2, 1.0 / 3))
+        {
+            double p = 0; int n = 0;
+            for (double f = c * Math.Pow(2, -1.0 / 6); f <= c * Math.Pow(2, 1.0 / 6); f *= Math.Pow(2, 1.0 / 24)) { p += PowerAt(a, f) + (b is null ? 0 : PowerAt(b, f)); n++; }
+            bands.Add((c, p / n));
+        }
+        double reference = bands.Where(x => x.C >= 300 && x.C <= 3000).Average(x => x.P);
+        return bands.Where(x => x.C >= 39 && x.C <= 165).Average(x => 10 * Math.Log10(x.P / reference));
+    }
+
+    static double SineGainDb(Engine engine, StateRecord state, double f, float left, float right, Func<float[][], float[][]>? pre)
+    {
+        int frames = 480 * 107; // about the smoke test's 1.07 s, in whole blocks
+        var input = new[] { new float[frames], new float[frames] };
+        for (int i = 0; i < frames; i++) { double v = Math.Sin(2 * Math.PI * f * i / Rate); input[0][i] = (float)(left * v); input[1][i] = (float)(right * v); }
+        var output = engine.Render(state with { Room = 0f }, pre is null ? input : pre(input));
+        double Power(float[][] x) => x.Sum(ch => ch.Skip(frames / 2).Sum(v => (double)v * v));
+        return 10 * Math.Log10(Power(output) / Power(input));
+    }
+
+    // MatchToneCorner of ssap3_spatializer.cpp (engine 2.10.0).
+    public static double Corner(double azimuth, double elevation)
+    {
+        double[] corners = { 1554, 755, 436, 336, 275, 245, 218, 206, 212 };
+        double lateral = Math.Asin(Math.Clamp(Math.Sin(Math.Abs(azimuth) * Math.PI / 180) * Math.Cos(elevation * Math.PI / 180), 0, 1)) * 180 / Math.PI;
+        double W(double d) => d * Math.PI / 180 + Math.Sin(d * Math.PI / 180);
+        if (lateral < 10) return corners[0] * W(10) / W(Math.Max(lateral, 5));
+        double position = Math.Min((lateral - 10) / 10, 8);
+        int index = Math.Min((int)position, 7);
+        return corners[index] * Math.Pow(corners[index + 1] / corners[index], position - index);
+    }
+
+    public static void Run(Engine engine, Func<float[][], float[][]> pre)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Centred - left-only sine power gain (dB), without / with match tone, by stage:");
+        foreach (var (az, el) in new[] { (30f, 0f), (60f, 20f), (10f, -30f), (90f, 0f), (20f, 10f) })
+        {
+            double corner = Corner(az, el);
+            var st = new StateRecord() with { Crossover = 0f, Flags = 0, Azimuth = az, Elevation = el };
+            Func<float[][], float[][]> tone = x => Proto.MatchTone(x, corner, 0.65, 0.1, out _);
+            var line = $"  az {az,2} el {el,3}: corner {corner,5:0} Hz";
+            foreach (var f in new[] { 60.0, 0.7 * corner, corner, 3000.0 })
+            {
+                double a = SineGainDb(engine, st, f, 0.2f, 0.2f, null) - SineGainDb(engine, st, f, 0.2f, 0f, null);
+                double b = SineGainDb(engine, st, f, 0.2f, 0.2f, tone) - SineGainDb(engine, st, f, 0.2f, 0f, tone);
+                line += $" | {f,5:0} Hz {a,5:F2} / {b,5:F2}";
+            }
+            Console.WriteLine(line);
+        }
+        var plain = new StateRecord() with { Crossover = 0f, Flags = 0 };
+        Console.WriteLine();
+        Console.WriteLine("Smoke-test quantities (room 0, bass not centred, no flags), without / with match tone:");
+        var leftImpulse = Impulse(engine, plain, false, null);
+        // Right-channel impulse: swap the input channels.
+        var rightImpulse = Impulse(engine, plain, true, x => new[] { new float[x[0].Length], x[1] });
+        double stage = BassDb(leftImpulse[0], rightImpulse[0]);
+        var monoOff = Impulse(engine, plain, true, null);
+        var monoOn = Impulse(engine, plain, true, pre);
+        Console.WriteLine($"  uncorrelated stage bassDb {stage:F2}; centred bassDb {BassDb(monoOff[0], null):F2} / {BassDb(monoOn[0], null):F2}");
+        foreach (var f in new[] { 40.0, 60.0, 120.0, 3000.0 })
+        {
+            double monoA = SineGainDb(engine, plain, f, 0.2f, 0.2f, null), monoB = SineGainDb(engine, plain, f, 0.2f, 0.2f, pre);
+            double leftA = SineGainDb(engine, plain, f, 0.2f, 0f, null), leftB = SineGainDb(engine, plain, f, 0.2f, 0f, pre);
+            Console.WriteLine($"  {f,5:0} Hz sine, both-ear power gain: centred {monoA:F2} / {monoB:F2}, left only {leftA:F2} / {leftB:F2}; centred - left {monoA - leftA:F2} / {monoB - leftB:F2}");
+        }
     }
 }
 

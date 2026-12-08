@@ -70,7 +70,12 @@ constexpr std::uint32_t kStateFlagMatchLoudness = 2u;
 // Engine 2.9.0, measured renderer only: play the centre of the mix above
 // about 700 Hz (vocals) from a virtual speaker straight ahead.
 constexpr std::uint32_t kStateFlagVoiceFocus = 4u;
-constexpr std::uint32_t kKnownStateFlags = kStateFlagLevelMatch | kStateFlagMatchLoudness | kStateFlagVoiceFocus;
+// Engine 2.10.0, measured renderer only: take the centred bass build-up of
+// the virtual speaker pair back out (up to -3 dB below about 440 Hz at
+// +-30 degrees, as much as the bass is common to both channels).
+constexpr std::uint32_t kStateFlagMatchTone = 8u;
+constexpr std::uint32_t kKnownStateFlags =
+    kStateFlagLevelMatch | kStateFlagMatchLoudness | kStateFlagVoiceFocus | kStateFlagMatchTone;
 
 struct SharedStateV2
 {

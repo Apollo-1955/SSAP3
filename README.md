@@ -107,13 +107,16 @@ Installation and removal are covered in [docs/INSTALL.md](docs/INSTALL.md).
   does not copy upstream's driver setup: test-signing, a root certificate,
   and refusing to install with Secure Boot on.
 - **Match Off's loudness** raises the stage to the measured (K-weighted)
-  loudness of the unprocessed sound, with a peak limiter at −1 dBFS. It
+  loudness of the unprocessed sound, with a peak limiter at −0.3 dBFS. It
   does not change the tone, and the limiter can soften very loud peaks.
   **Voice focus** moves the centred part of the mix to a virtual speaker
   straight ahead (Measured renderer). It is estimated from the correlation
   between the channels, so it can briefly move a correlated instrument as
-  well. Both are on by default and can be switched off, and Original turns
-  both off. Neither makes SSAP3 sound the same as Apple's spatial audio.
+  well. **Match Off's tone** (Measured renderer) takes out the extra bass,
+  up to 3 dB, that the virtual speaker pair gives centred sound, by as much
+  as the bass is shared by both channels. All three are on by default and
+  can be switched off, and Original turns them off. None of them makes
+  SSAP3 sound the same as Apple's spatial audio.
 
 ## License and credits
 

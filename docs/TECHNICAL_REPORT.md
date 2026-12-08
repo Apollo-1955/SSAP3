@@ -685,7 +685,67 @@ above to: mid −0.2, presence −0.7, air −1.4, kick click −1.5 dB; bass +0
 That fixed shelf would also cut one-sided and wide bass by 3 dB: at low
 frequency the pair turns everything into mid. A fix should therefore scale the
 cut by how correlated the bass is: gain 1/√(1 + s), with
-s = 2⟨LR⟩ / (⟨LL⟩ + ⟨RR⟩) below the corner. **Not built yet.**
+s = 2⟨LR⟩ / (⟨LL⟩ + ⟨RR⟩) below the corner. Built as engine 2.10.0 (§5.13).
+
+### 5.13 Match tone and a higher limiter ceiling (engine 2.10.0)
+
+The owner approved the fix ("Yes, build it", 2026-12-08). It has its own
+checkbox, "Match Off's tone", on by default, so it can be compared by ear.
+
+**Why 1/√(1 + s) is exact at low frequency.** There Hn ≈ Hf = H, so each ear
+gets H·(L + R) = 2H·mid and the side cancels. With the stage EQ the pair's
+power sum is 1, so |H|² = ½ and the ear power is 2⟨mid²⟩. Split the bass into
+a common part of power C and uncorrelated parts of power U on each channel.
+Off plays C + U per ear; the pair plays 2C + U. A gain g on the mid makes them
+equal when g² = (C + U)/(2C + U) = 1/(1 + s), with s = C/(C + U), which is
+2⟨LR⟩/(⟨LL⟩ + ⟨RR⟩). This holds for any such mix and for panned bass.
+
+**Engine (`ssap3_spatializer.cpp`, flag bit 3, Measured renderer):**
+- the pair's input (after voice focus has taken out its centre) is low-passed
+  at the corner (second-order Butterworth, both channels), and ⟨LL⟩, ⟨RR⟩ and
+  ⟨LR⟩ are averaged over 100 ms;
+- s is clamped to 0–1, and the share (1 − 1/√(1 + s)) / (1 − 1/√2) of a
+  −3.0103 dB RBJ low shelf (Q 0.65, a gain of exactly 1/√2) is applied to the
+  mid. Both pair channels get the same cut, so the side, the room, the
+  centre speaker and the classic renderer are unchanged;
+- the corner is the fitted value for the speakers' lateral angle,
+  asin(sin az · cos el), interpolated in log frequency between the elevation-0
+  fits at 10°, 20° … 90° (1554, 755, 436, 336, 275, 245, 218, 206, 212 Hz).
+  MidModel fits at ±10–30° elevation agree within about 15 %;
+- the filters and averages run on every sample, and the share fades over
+  25 ms, so switching never starts a filter cold. With the flag off the cut is
+  exactly 0, so the output is 2.9.0's.
+
+**Limiter.** The ceiling is now −0.3 dBFS (0.966) instead of −1 dBFS. Off
+plays a master's own peaks unchanged (the test master peaks at −0.2 dBFS),
+so for such material the stage is no hotter than Off. Measured by replaying the output stage on a
+mastering-limited copy (−9 LUFS) of the test music: the limiter is busy in 32 %
+of 5 ms windows instead of 60 %, and the kick is −0.2 dB instead of −0.7 dB
+from Off. A 40 ms release was also tried; it changed little and modulates the
+gain within one cycle of a 41 Hz bass note, so the release stays 80 ms.
+
+**Prototype on the real engine (measured on this PC, 2.9.0 DLL `F726BB4A…`
+with the correction replayed ahead of it in C#, PunchLab `adaptive`).**
+- Centred minus one-sided sine, both ears, dB, before / after:
+
+  | Stage | 60 Hz | 0.7 × corner | At the corner |
+  |---|---|---|---|
+  | ±30°, 0° (corner 436 Hz) | 2.95 / −0.05 | 2.32 / 0.01 | 1.64 / 0.14 |
+  | ±60°, +20° (261 Hz) | 2.88 / −0.09 | 2.34 / 0.04 | 1.68 / 0.18 |
+  | ±10°, −30° (1796 Hz) | 3.00 / −0.01 | 2.28 / −0.03 | 1.73 / 0.22 |
+  | ±90°, 0° (212 Hz) | 2.91 / −0.04 | 2.37 / 0.06 | 1.64 / 0.14 |
+  | ±20°, +10° (772 Hz) | 2.98 / −0.02 | 2.03 / −0.28 | 1.20 / −0.31 |
+
+- Noise: centred noise's low end goes from −1.9 to −4.9 dB, the same as
+  one-sided and uncorrelated noise, which change by 0.1 dB at most.
+- Test music, relative to Off after make-up: mid −0.2, presence −0.7,
+  air −1.3, kick click −1.5 dB; sub and bass +0.1 dB (before: −2.9, −3.6,
+  −4.2, −4.3; +0.2). The bass share s averaged 1.00, because the music's low
+  end is centred.
+
+**Not verified on hardware yet.** Whether it now sounds as punchy as Off is for
+the owner to judge. The remaining 1–1.5 dB above 2 kHz is the stage's own
+timbre (the HRIR comb and the room), which match tone does not change.
 
 ## 6. Security
 

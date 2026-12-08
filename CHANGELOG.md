@@ -2,6 +2,35 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Engine 2.10.0: Match tone, and a higher limiter ceiling.** With 2.9.0
+  the owner still found that "Off still sounds more punchy and overall sounds
+  better". Measured cause: through the virtual speaker pair, centred sound
+  (kick, bass, vocals) has 3 dB more bass than one-sided or wide sound, so at
+  matched loudness everything above about 800 Hz was 3–4 dB below Off.
+  Details are in `docs/TECHNICAL_REPORT.md` §5.12–5.13.
+  - **Match Off's tone** (Measured renderer, on by default, its own
+    checkbox). The engine measures how much of the bass both channels share
+    (100 ms) and applies that much of a −3 dB low shelf to the pair's mid,
+    below about 440 Hz at ±30° (the corner follows the speakers' lateral
+    angle). Centred bass now matches one-sided bass within 0.31 dB at five
+    stages in the prototype; one-sided bass is untouched, uncorrelated bass
+    nearly so.
+  - **Limiter ceiling −0.3 dBFS** (was −1 dBFS): on a loud master it is busy
+    about half as often and takes less off the kick.
+  - **Original** turns match tone off too, so it still matches upstream.
+    With match tone off the output is 2.9.0's except for the limiter ceiling.
+    Off is still bit-exact.
+  - **Shared state:** flag bit 3 at offset 84. Older engines reject it and
+    pass audio through, so the app and engine are updated together.
+  - **Tools:** PunchLab `adaptive` mode (prototype, limiter options, the
+    smoke test's quantities); MidModel takes elevations.
+  - xUnit tests updated for the new flag (282). New engine smoke tests:
+    centred vs one-sided 60 Hz within 0.5 dB at four stages (and 300 Hz at
+    ±30°) with at least 2 dB build-up without it, a centred 3 kHz tone within
+    0.3 dB, one-sided input bit-exact, uncorrelated input within 5 %, the
+    classic renderer unchanged, no click on switching, limiter peak between
+    −0.5 and −0.3 dBFS.
+
 - **Engine 2.9.0: Match loudness and Voice focus.** The owner asked for
   Fixed to have "much more punchy" bass, sub-bass, treble and voices.
   Details are in `docs/TECHNICAL_REPORT.md` §5.9–5.11.
