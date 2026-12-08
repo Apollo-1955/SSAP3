@@ -209,8 +209,10 @@ the stage they had saved.
 | 2.9.0 | Voice focus (centre speaker above 700 Hz) | Comb on a centred voice | Ripple 8.77 → 5.21 dB (CI #56) | Not heard separately | Kept. **This baseline:** on the test music it costs 1.3 dB of presence and of kick click. Candidate to revisit |
 | 2.10.0 | Match tone | Centred bass 3 dB heavy | Music mid −2.9 → −0.2 dB from Off | "Off still is better" | Kept |
 | 2.10.0 | Limiter ceiling −0.3 dBFS | Limiter busy on loud masters | Kick on a loud master −0.7 → −0.2 dB | Not heard separately | Kept |
+| 2.11.0 | Keep Off's bass (input below 250 Hz, LR4) | §7 point 3: mono bass, softened transients, bass delay | IACC 63 Hz 1.00 → 0.11 (Off 0.11); side 50 Hz −37.3 → 0.0 dB; crest −1.5 → −0.4 dB; click −1.6 → −1.0 dB; bass group delay 7.5 → 1.9 ms (prototype on the 2.10.0 DLL) | Not heard yet | Built, on by default, awaiting the owner's listening |
 
-Nothing has been reverted yet.
+Nothing has been reverted yet. With keep Off's bass on, centred bass (2.8.0)
+is not applied, and match tone (2.10.0) only acts above 250 Hz.
 
 ## 7. What the baseline says
 
@@ -248,19 +250,24 @@ bass sound wide and enveloping on headphones. A speaker simulation turns it
 into mono. Fixing the tone (2.9.0, 2.10.0) could not change that, because
 the crosstalk itself does it.
 
-## 8. Candidates for the next change (proposed, not built)
+## 8. Candidates for the next change
 
 Under the owner's rule that the unprocessed sound is the reference, each
 candidate must beat Off in a blind test, or at least close a measured gap
 without opening another.
 
-1. **Keep Off's low end.** Below a split around 150–200 Hz, output the
-   original left and right exactly, and render the stage only above it:
-   out = x + HP(stage(x) − x).
-   - Restores stereo bass and Off's low-frequency IACC, removes the bass
-     group delay, and makes centred bass and match tone unnecessary down
-     there.
-   - Costs little: below 125 Hz the stage's ILD is under 2 dB.
+1. **Keep Off's low end. Built as engine 2.11.0** (the owner chose it on
+   2026-12-08; `docs/TECHNICAL_REPORT.md` §5.15). Below the split the output
+   is the original left and right, and the stage only above it.
+   - As proposed: restores stereo bass and Off's low-frequency IACC, removes
+     most of the bass group delay, and makes centred bass unnecessary down
+     there. It costs little: below 125 Hz the stage's ILD is under 2 dB.
+   - As built, after the offline prototype: the split is 250 Hz, not
+     150–200 Hz, and the form is out = LP(x) + HP(stage)·g with LR4 halves,
+     not x + HP(stage − x), because that complement leaks about −3 dB two
+     octaves away. The make-up g is measured above the split only. Delaying
+     the input's bass to the stage's group delay made the dips worse.
+   - Not heard yet.
 2. **Defaults by this table.** Centred bass off measures better on every
    column. Voice focus costs presence and click on this music. Both need a
    blind test before the defaults change.

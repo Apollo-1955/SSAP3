@@ -2,6 +2,39 @@
 
 ## SSAP3 0.5.0-dev (unreleased, branch `development/ssap3`)
 
+- **Engine 2.11.0: Keep Off's bass.** The owner chose the baseline report's
+  first candidate. Details are in `docs/TECHNICAL_REPORT.md` §5.15.
+  - Below a fixed 250 Hz split (fourth-order Linkwitz-Riley) the output is
+    the input's own stereo bass, as Off plays it; above it, the stage. Either
+    renderer, on by default, its own checkbox.
+  - The make-up gain scales only the stage's part and is measured above the
+    split, so the input's bass keeps its exact level. It needs match
+    loudness, and is ignored in a level-matched listening test. Centred bass
+    is not applied while it is on.
+  - Prototype on the 2.10.0 DLL (Simulated), against Off: interaural
+    coherence at 63 Hz 1.00 → 0.11 (Off 0.11); side bass at 50 Hz −37.3 →
+    0.0 dB; crest factor −1.5 → −0.4 dB; kick click −1.6 → −1.0 dB; bass
+    group delay at 60 Hz 7.5 → 1.9 ms. Steady tones stay within 0.3 dB
+    (centred) and 0.8 dB (one-sided) across the split.
+  - Rejected after testing: 200 and 300 Hz splits, delaying the input's
+    bass, and the subtractive form x + HP(stage − x).
+  - **Original** turns it off. With it off the output is 2.10.0's; Off is
+    still bit-exact.
+  - **Shared state:** flag bit 4 (16) at offset 84; the app's default flags
+    are 30. Older engines reject the bit and pass audio through, so the app
+    and engine are updated together.
+  - **Tools:** PunchLab `keepbass` mode (`KeepBass.cs`).
+  - xUnit tests updated (284). New engine smoke tests: side and one-sided
+    50 Hz bass, flatness from 50 Hz to 1 kHz, 3 kHz unchanged, bit-exact
+    when ignored, no click when switched.
+  - **CI run #63 (`a0c544a`), all jobs green:**
+    - a side 50 Hz tone −8.78 dB without it, −0.030 dB with it;
+    - a one-sided 50 Hz tone's far ear −1.51 → −59.9 dB;
+    - steady tones 50 Hz–1 kHz within 0.17 dB (centred) and 0.69 dB
+      (one-sided); centred 3 kHz unchanged;
+    - earlier measurements unchanged; real-time factor 0.028.
+  - **Not installed or heard yet.**
+
 - **Unprocessed baseline and research (no engine change).** With 2.10.0
   installed the owner reported "Off still is better", and asked for
   research and a verified unprocessed baseline before any further DSP

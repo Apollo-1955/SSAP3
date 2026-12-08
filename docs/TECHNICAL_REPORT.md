@@ -792,8 +792,108 @@ baseline before any further DSP change. Details are in
 - **Research:** listening studies and reviews often prefer plain stereo to
   binaural renders, Apple's Spatialize Stereo included. Head tracking, which
   this PC cannot provide, is the main driver of preference.
-- The candidates for the next change are in the baseline report, §8. None
-  is built.
+- The candidates for the next change are in the baseline report, §8.
+  Candidate 1 became engine 2.11.0 (§5.15).
+
+### 5.15 Keep Off's bass (engine 2.11.0, either renderer)
+
+**Owner's choice (2026-12-08):** "Keep Off's bass", the first candidate of
+the baseline report. It was prototyped offline against the baseline before
+any engine code was written.
+
+**Problem (Simulated, from §5.14):** a virtual speaker pair sends each
+channel to both ears, and at low frequency the two paths are nearly equal.
+The stage therefore makes the bass almost identical at the two ears
+(interaural coherence 0.93–1.00 below 125 Hz, against about 0.1 for Off),
+cancels side (L = −R) bass, and delays the bass by up to 7.5 ms. Tone
+corrections (2.9.0, 2.10.0) cannot change this, because the crosstalk does it.
+
+**What the engine does (flag bit 4, value 16, at offset 84):**
+
+- Below a fixed 250 Hz split the output is the input's own stereo bass, as
+  Off plays it. Above it, the output is the stage.
+  - out = HP(stage)·g + LP(input), where LP and HP are the two halves of a
+    fourth-order Linkwitz-Riley crossover (each two RBJ Butterworth biquads,
+    Q 0.7071, cascaded). They sum to a second-order all-pass, so the bass is
+    delayed only by that all-pass: 2√2/ωc at DC, 1.8 ms at 250 Hz.
+- **The make-up gain g scales only the stage's part, and is measured on it:**
+  K-weighted HP(input) against HP(stage). So the input's bass keeps exactly
+  its level and the stage above the split is brought to the input's
+  loudness there. A change between the full-band and the high-band
+  measurement starts the measurement over; the gain itself glides on.
+- **Needs match loudness.** Without the make-up the stage plays about 6 dB
+  below the input, so the input's bass would stand 6 dB above it. The flag
+  is therefore ignored without match loudness and during a level-matched
+  listening test (the test sets the levels itself).
+- **Centred bass is not applied while it is on**: below 250 Hz the bass is
+  the input's.
+- Switching fades over the engine's usual mix time. All six filter pairs
+  always run, so a switch never starts a filter cold.
+- With it off the output is engine 2.10.0's (blend 0 is the same float
+  expression). Off is still bit-exact.
+
+**Prototype (Simulated, the real 2.10.0 DLL, PunchLab `keepbass`):** the
+engine's render, then the split and the engine's make-up and limiter
+replayed in C#. Replay check: within 7e-4 of the engine from 12 s on (the
+early difference is the engine's 25 ms fade-in). Your saved settings: Measured,
+±30°, 1 m, room 1, centred bass 120 Hz, match loudness, voice focus, match tone.
+
+| Measure (against Off, dB unless stated) | Fixed (2.10.0) | Keep Off's bass, 250 Hz |
+|---|---|---|
+| Test music crest factor | −1.5 | −0.4 |
+| Test music kick click | −1.6 | −1.0 |
+| Test music presence | −0.9 | −0.2 |
+| Kick, first 40 ms | −0.6 | −0.3 |
+| Kick direct/tail ratio (Off −1.7) | −2.6 | −2.1 |
+| Side pink noise, 50 Hz band | −37.3 | 0.0 |
+| Side pink noise, 100 Hz band | −20.6 | −0.3 |
+| IACC, uncorrelated noise, 63 Hz octave (Off 0.11) | 1.00 | 0.11 |
+| IACC, 125 Hz octave (Off 0.05) | 0.93 | 0.05 |
+| ILD of a left-only source, 63 Hz octave | 0.2 | 38.3 |
+| Bass group delay at 60 Hz, centred impulse | 7.50 ms | 1.86 ms |
+| Steady centred tones 50 Hz–1 kHz, worst | — | 0.3 below the input |
+| Steady one-sided tones 50 Hz–1 kHz, worst | — | 0.8 below the input |
+| Make-up gain on the test music | 4.7 | 5.2 |
+
+**Choices tested and rejected:**
+
+- **Splits of 200 and 300 Hz.** 200 Hz leaves bigger dips across the split
+  (one-sided −0.9 dB, side −3.7 dB at 200 Hz) and more bass group delay.
+  300 Hz is flatter still but gives more of the low mids to the input, so
+  less of the stage remains.
+- **Delaying the input's bass** by 0.4 or 0.8 ms to line up with the stage's
+  group delay. It made every dip worse (one-sided 250 Hz −0.8 → −3.3 dB,
+  side −2.6 → −11.4 dB). Group delay is not a phase offset: the stage's
+  phase at the split is not a pure delay.
+- **The subtractive form** x + HP(stage − x) from the baseline report.
+  Its low part is the complement of a steep high-pass and leaks about −3 dB
+  two octaves away, so it does not give Off's bass exactly.
+
+**What it does not fix (Simulated):** above the split the stage is
+unchanged. A side signal still dips 2.3–3.4 dB from 200 to 400 Hz (the
+stage's own cancellation just above the split), the low-mid build-up of
+centred sound around 315–400 Hz is +1.4 dB, and the air band is still 0.9 dB
+down on the test music. Interaural coherence at 250 Hz is 0.48 (Off 0.02).
+
+**Engine smoke tests (new):** a side 50 Hz tone within 0.5 dB of the input
+(and below −3 dB without it); a one-sided 50 Hz tone below −25 dB at the far
+ear (and above −3 dB without it); steady tones from 50 Hz to 1 kHz within
+1 dB (centred) and 1.5 dB (one-sided); a centred 3 kHz tone within 0.2 dB;
+bit-exact with the flag ignored (no match loudness, and a level-matched
+test); no click when switched. The prototype's values are −0.07, −64.3,
+0.28, 0.80 and 0.000 dB. **CI run #63 (`a0c544a`, all jobs green, `/W4 /WX`
+at the first attempt):** −0.030 dB (−8.78 dB without it), −59.9 dB (−1.51 dB
+without it), 0.172 and 0.689 dB, and −1.2e-6 dB; earlier measurements
+unchanged; real-time factor 0.028.
+
+**App:** `SoundstageSettings.KeepOffBass`, on by default and for settings
+saved before it existed; the Original preset turns it off. The Soundstage
+tab has a checkbox, enabled only while Match Off's loudness is ticked. Keep
+bass centred and its crossover are greyed out while it is on. The default
+flags are now 30.
+
+**Not verified on hardware yet.** Whether it now sounds as good as Off is
+for the owner to judge.
 
 ## 6. Security
 
@@ -813,7 +913,7 @@ The details are in `SECURITY_REPORT.md`. Points specific to this work:
 
 ## 7. Testing
 
-- **xUnit: 267 tests** (2026-12-07), all passing. They cover:
+- **xUnit: 284 tests** (2026-12-08), all passing. They cover:
   - protocol parsing and the command builder;
   - the decoder and calibration;
   - the simulator pipeline and dropout and recovery states;
