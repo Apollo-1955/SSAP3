@@ -81,12 +81,15 @@ static class Baseline
             ("+ match loudness", bare with { Flags = 2 }),
             ("+ voice focus", bare with { Flags = 4 }),
             ("+ match tone", bare with { Flags = 8 }),
+            // Keep Off's bass (engine 2.11.0) needs match loudness, so it is added with it.
+            ("+ match loudness + keep bass", bare with { Flags = 2 | 16 }),
             ("-- your settings minus one module --", null),
             ("- room", yours with { Room = 0f }),
             ("- centred bass", yours with { Crossover = 0f }),
             ("- match loudness", yours with { Flags = yours.Flags & ~2u }),
             ("- voice focus", yours with { Flags = yours.Flags & ~4u }),
             ("- match tone", yours with { Flags = yours.Flags & ~8u }),
+            ("- keep Off's bass", yours with { Flags = yours.Flags & ~16u }),
             ("-- other renderers --", null),
             ("Classic, your stage", yours with { Renderer = 1 }),
             ("Original (upstream)", original),
@@ -112,14 +115,21 @@ static class Baseline
                 float[][]? noMakeup = (state.Flags & 2) != 0 ? engine.Render(state with { Flags = state.Flags & ~2u }, input) : null;
                 var m = Analysis.Measure(y, kicks, 6, noMakeup);
                 double l = Lufs(y, 6), tp = TruePeakDb(y, 6);
+                // limGR compares peaks with the same render without make-up. Without make-up the
+                // engine also ignores keep Off's bass, so the twin's bass differs and the ratio is not
+                // the limiter's: no estimate then (the true peak shows whether the ceiling was reached).
+                bool keptBass = state.Mode != 0 && (state.Flags & 18) == 18;
+                string limiter = noMakeup is null ? "" : keptBass ? $"{"n/a",6}" : $"{m.LimiterGr,6:F1}";
                 Console.WriteLine($"  {name,-30}{l - refL,6:F1}{tp,7:F2}{Crest(y, 6) - refC,6:F1}{tp - l,6:F1}{Clips(y),5}" +
                     $"{m.Sub - refM.Sub,6:F1}{m.Bass - refM.Bass,6:F1}{m.LowMid - refM.LowMid,7:F1}{m.Mid - refM.Mid,6:F1}{m.Presence - refM.Presence,6:F1}{m.Air - refM.Air,6:F1}" +
                     $"{m.Click - refM.Click,6:F1}{m.Punch - refM.Punch,6:F1}{m.Width,6:F2}{MonoDb(y, 6, 0) - refMono,6:F1}{MonoDb(y, 6, 2000) - refMonoHi,7:F1}" +
-                    $"{(noMakeup is null ? "" : $"{m.LimiterGr,6:F1}")}");
+                    limiter);
             }
         }
         Console.WriteLine("  crest = sample peak over RMS (change from Off); PLR = true peak minus loudness (absolute); clip = samples beyond ±1.0;");
         Console.WriteLine("  corr = L/R correlation (absolute); mono / monoHi = change of the (L+R) fold-down beyond the change of L and R, all / above 2 kHz.");
+        Console.WriteLine("  limGR = limiter gain reduction at the kicks, estimated against the render without make-up; n/a with keep Off's bass.");
+        Console.WriteLine("  Removing match loudness also removes keep Off's bass (the engine needs the make-up for it).");
 
         // 3. Drums.
         Console.WriteLine();
@@ -140,7 +150,7 @@ static class Baseline
         Console.WriteLine();
         Console.WriteLine("7. THD+N of a centred sine (dB relative to the fundamental, both ears)");
         Console.WriteLine($"  {"variant",-24}{"60 Hz -1",10}{"60 Hz -12",11}{"1 kHz -1",10}{"1 kHz -12",11}");
-        foreach (var (name, state) in new[] { ("Off", off), ("Fixed, your settings", yours), ("  - match loudness", yours with { Flags = yours.Flags & ~2u }) })
+        foreach (var (name, state) in new[] { ("Off", off), ("Fixed, your settings", yours), ("  - keep Off's bass", yours with { Flags = yours.Flags & ~16u }), ("  - match loudness", yours with { Flags = yours.Flags & ~2u }) })
         {
             Console.WriteLine($"  {name,-24}{Thd(engine, state, 60, -1),10:F1}{Thd(engine, state, 60, -12),11:F1}{Thd(engine, state, 1000, -1),10:F1}{Thd(engine, state, 1000, -12),11:F1}");
         }
@@ -171,6 +181,7 @@ static class Baseline
         {
             ("Off", off),
             ("Fixed, your settings", yours),
+            ("  - keep Off's bass", yours with { Flags = yours.Flags & ~16u }),
             ("bare renderer", bare),
             ("Classic, bare", bare with { Renderer = 1 }),
             ("Original (upstream)", original),
@@ -227,6 +238,8 @@ static class Baseline
             ("Off", off),
             ("your stage, room 0", yours with { Flags = 0, Room = 0f }),
             ("  without centred bass", bare),
+            // The make-up is still about 1 when the impulse arrives (100 ms in, after silence).
+            ("  keep Off's bass instead", bare with { Flags = 2 | 16 }),
             ("Classic, bare", bare with { Renderer = 1 }),
             ("Original stage, room 0", original with { Room = 0f }),
         })

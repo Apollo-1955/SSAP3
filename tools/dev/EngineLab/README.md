@@ -29,7 +29,11 @@ PunchLab modes:
   per octave, impulse onset, ITD and group delay, THD+N at 60 Hz and 1 kHz,
   and CPU. With a state file (e.g. a copy of the saved record) "your
   settings" are read from it; the engine still reads only the private file.
-  `docs/BASELINE_REPORT.md` holds the results.
+  For a 2.11.0 engine it also lists "+ match loudness + keep bass" and
+  "- keep Off's bass". The limiter column is n/a while keep Off's bass is on:
+  its reference render drops the make-up, and the engine then drops keep
+  Off's bass too, so the column would read a level change the limiter did
+  not cause. `docs/BASELINE_REPORT.md` holds the results.
 - `keepbass [state file]` (`KeepBass.cs`): keep Off's bass (engine 2.11.0)
   prototyped on a 2.10.0 render. The output is LP(input) + HP(stage)·g with
   fourth-order Linkwitz-Riley halves, and the engine's make-up (measured on
@@ -89,3 +93,8 @@ the split. With the owner's settings, against Off: IACC at 63 Hz 1.00 →
 delay 7.5 → 1.9 ms. Delaying the input's bass to the stage's group delay made
 the dips across the split worse, because the stage's phase there is not a
 pure delay. `docs/TECHNICAL_REPORT.md` §5.15.
+
+`baseline` on the installed 2.11.0 DLL (CI run #63) with the owner's saved
+record gives the same picture: crest −0.4, click −1.0 dB, IACC at 63 Hz
+0.11, bass group delay 1.87 ms; with flag 16 removed the output is 2.10.0's
+(crest −1.5, click −1.6 dB).

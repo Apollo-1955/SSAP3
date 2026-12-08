@@ -209,7 +209,7 @@ the stage they had saved.
 | 2.9.0 | Voice focus (centre speaker above 700 Hz) | Comb on a centred voice | Ripple 8.77 → 5.21 dB (CI #56) | Not heard separately | Kept. **This baseline:** on the test music it costs 1.3 dB of presence and of kick click. Candidate to revisit |
 | 2.10.0 | Match tone | Centred bass 3 dB heavy | Music mid −2.9 → −0.2 dB from Off | "Off still is better" | Kept |
 | 2.10.0 | Limiter ceiling −0.3 dBFS | Limiter busy on loud masters | Kick on a loud master −0.7 → −0.2 dB | Not heard separately | Kept |
-| 2.11.0 | Keep Off's bass (input below 250 Hz, LR4) | §7 point 3: mono bass, softened transients, bass delay | IACC 63 Hz 1.00 → 0.11 (Off 0.11); side 50 Hz −37.3 → 0.0 dB; crest −1.5 → −0.4 dB; click −1.6 → −1.0 dB; bass group delay 7.5 → 1.9 ms (prototype on the 2.10.0 DLL) | Not heard yet | Built, on by default, awaiting the owner's listening |
+| 2.11.0 | Keep Off's bass (input below 250 Hz, LR4) | §7 point 3: mono bass, softened transients, bass delay | IACC 63 Hz 1.00 → 0.11 (Off 0.11); side 50 Hz −37.3 → 0.0 dB; crest −1.5 → −0.4 dB; click −1.6 → −1.0 dB; bass group delay 7.5 → 1.9 ms (prototype on the 2.10.0 DLL). The installed 2.11.0 DLL with the owner's settings gives the same: IACC 63 Hz 0.11, crest −0.4 dB, click −1.0 dB, group delay 1.87 ms (`docs/TECHNICAL_REPORT.md` §5.15) | Not heard yet | Installed 2026-12-08 15:31, on by default, awaiting the owner's listening |
 
 Nothing has been reverted yet. With keep Off's bass on, centred bass (2.8.0)
 is not applied, and match tone (2.10.0) only acts above 250 Hz.
@@ -267,7 +267,9 @@ without opening another.
      not x + HP(stage − x), because that complement leaks about −3 dB two
      octaves away. The make-up g is measured above the split only. Delaying
      the input's bass to the stage's group delay made the dips worse.
-   - Not heard yet.
+   - Installed 2026-12-08 15:31. PunchLab `baseline` on the installed DLL
+     now also lists "+ match loudness + keep bass" and "- keep Off's bass".
+     Not heard yet.
 2. **Defaults by this table.** Centred bass off measures better on every
    column. Voice focus costs presence and click on this music. Both need a
    blind test before the defaults change.

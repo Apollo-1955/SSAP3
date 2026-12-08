@@ -886,6 +886,51 @@ at the first attempt):** −0.030 dB (−8.78 dB without it), −59.9 dB (−1.5
 without it), 0.172 and 0.689 dB, and −1.2e-6 dB; earlier measurements
 unchanged; real-time factor 0.028.
 
+**Installed (Verified on PC, 2026-12-08 15:31):** the run #63 artifact
+(zip digest-verified; DLL SHA-256 `8EA84882…D800`), through the usual
+elevated update (preflight OK, 13 steps reverted and re-applied, no revert
+errors). Through UI Automation, Settings shows Keep Off's bass ticked and
+enabled, with centred bass and the crossover slider greyed out (not
+clicked). The engine record carries flags 30, and the saved mode was Off.
+
+**The installed DLL with the owner's settings (Simulated input, PunchLab
+`baseline`):** an identical copy of the installed DLL, fed the saved engine
+record. "Without" is the same settings minus flag 16, which is engine
+2.10.0's output.
+
+| Measure (against Off, dB unless stated) | Without (2.10.0) | 2.11.0 as installed |
+|---|---|---|
+| Test music crest factor | −1.5 | −0.4 |
+| Test music kick click | −1.6 | −1.0 |
+| Test music presence | −0.9 | −0.2 |
+| Test music air | −1.5 | −0.8 |
+| Test music true peak | −1.96 dBTP | −0.81 dBTP |
+| Loud master presence | −1.9 | −1.0 |
+| Loud master air | −2.2 | −1.4 |
+| Loud master kick click | −2.7 | −2.0 |
+| Kick, first 40 ms | −0.6 | −0.3 |
+| Kick direct/tail ratio (Off −1.7) | −2.6 | −2.1 |
+| Side input, 31.5/63/125/250 Hz octaves | −47.4/−30.0/−13.0/−4.7 | −0.0/−0.1/−0.9/−3.1 |
+| IACC, uncorrelated noise, 31.5/63/125/250 Hz (Off 0.14/0.11/0.05/0.02) | 1.00/1.00/0.93/0.71 | 0.14/0.11/0.06/0.48 |
+| ILD of a left-only source, 63 Hz octave | 0.2 | 38.2 |
+| Centred pink noise, 250/500 Hz octaves | +1.7/+1.5 | +1.0/+1.3 |
+| Bass group delay at 60 Hz, room 0 (3.17 ms with neither) | 7.59 ms | 1.87 ms |
+| THD+N, 60 Hz tone | −72.9 | −95.8 |
+| THD+N, 1 kHz tone | −65.1 | −65.0 |
+
+The "minus centred bass" row equals the full setting, which confirms the
+engine skips centred bass while keep Off's bass is on. The Classic renderer
+with the same stage: crest −0.3, click −0.4 dB. Real-time factor 0.018–0.026
+(one core, including the harness). These agree with the prototype above.
+
+**PunchLab metric fixed:** the limiter column compares the output's 5 ms
+peaks with the same render without the make-up (flags without bit 1). With
+keep Off's bass on that reference also loses keep Off's bass (the engine
+ignores it without match loudness), so the column read −4.0 dB (−5.7 dB on
+the loud master) that the limiter did not cause. It now prints n/a there.
+The test music's true peak is −0.81 dBTP, below the −0.3 dBFS ceiling, so
+the limiter is idle on it.
+
 **App:** `SoundstageSettings.KeepOffBass`, on by default and for settings
 saved before it existed; the Original preset turns it off. The Soundstage
 tab has a checkbox, enabled only while Match Off's loudness is ticked. Keep

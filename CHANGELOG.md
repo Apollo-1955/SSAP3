@@ -33,7 +33,17 @@
     - steady tones 50 Hz–1 kHz within 0.17 dB (centred) and 0.69 dB
       (one-sided); centred 3 kHz unchanged;
     - earlier measurements unchanged; real-time factor 0.028.
-  - **Not installed or heard yet.**
+  - **Installed 2026-12-08 15:31** (run #63 artifact, digest-verified; clean
+    update log). Settings shows the checkbox ticked, with centred bass and
+    the crossover greyed out; the engine record carries flags 30.
+  - **The installed DLL, measured** (PunchLab `baseline`, synthetic music,
+    the owner's settings, against Off): crest −0.4, click −1.0, presence
+    −0.2, air −0.8 dB, against −1.5, −1.6, −0.9 and −1.5 with it off;
+    interaural coherence at 63 Hz 0.11 (Off 0.11); bass group delay 1.87 ms.
+    PunchLab `baseline` now has keep-Off's-bass rows and prints its limiter
+    column as n/a when the setting is on (that column's reference render
+    drops it too).
+  - **Not heard yet.**
 
 - **Unprocessed baseline and research (no engine change).** With 2.10.0
   installed the owner reported "Off still is better", and asked for
