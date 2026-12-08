@@ -743,6 +743,26 @@ with the correction replayed ahead of it in C#, PunchLab `adaptive`).**
   −4.2, −4.3; +0.2). The bass share s averaged 1.00, because the music's low
   end is centred.
 
+**CI run #60 (`a638088`), the engine itself, at 48 kHz:**
+- centred minus one-sided 60 Hz sine at ±30°: 2.95 dB with match tone off,
+  −0.0485 dB with it on. The worst of 60 Hz and 300 Hz at ±30° and 60 Hz at
+  ±60°/+20°, ±10°/−30° and ±90°/0° is 0.089 dB;
+- a centred 3 kHz tone: −0.013 dB; uncorrelated noise: 0.34 %; one-sided
+  input and the classic renderer bit-exact with match tone off; no click on
+  switching;
+- loud noise peaks at 0.966 (−0.3 dBFS); real-time factor 0.026;
+- Original vs upstream: 9.4e-7; voice focus ripple 8.77 → 5.21 dB, as before.
+
+**The installed DLL (`0C13C105…`, run #60 artifact, digest-verified),
+PunchLab on this PC.** Relative to Off on the test music, with the owner's
+settings: mid −0.2, presence −0.9, air −1.5, kick click −1.6 dB, sub −0.1,
+bass +0.1 dB, loudness 0.0 dB. With match tone off on the same DLL: mid −2.9,
+presence −3.6, air −4.2, click −4.3 dB. On the mastering-limited copy the
+limiter takes at most 0.7 dB, in 1 % of the time. Per octave, centred noise
+now gets 0.1–0.2 dB more than one-sided noise at 31.5 and 63 Hz (3.0 dB with
+make-up, voice focus and match tone all off).
+Installed 2026-12-08 14:19 with a clean update log.
+
 **Not verified on hardware yet.** Whether it now sounds as punchy as Off is for
 the owner to judge. The remaining 1–1.5 dB above 2 kHz is the stage's own
 timbre (the HRIR comb and the room), which match tone does not change.

@@ -30,6 +30,19 @@
     0.3 dB, one-sided input bit-exact, uncorrelated input within 5 %, the
     classic renderer unchanged, no click on switching, limiter peak between
     −0.5 and −0.3 dBFS.
+  - **CI run #60 (`a638088`), all jobs green:**
+    - centred minus one-sided 60 Hz at ±30°: 2.95 dB without match tone,
+      −0.05 dB with it; the worst of the five checks is 0.09 dB;
+    - a centred 3 kHz tone changes by −0.013 dB and uncorrelated noise by
+      0.34 %;
+    - loud noise peaks at 0.966; real-time factor 0.026;
+    - Original matches upstream within 9.4e-7, and every earlier
+      measurement is unchanged.
+
+    Installed on the development PC 2026-12-08 14:19 (the run #60
+    artifact, digest-verified, DLL `0C13C105…`, with a clean update log).
+    On the installed DLL the test music's mid is −0.2 dB from Off (2.9.0:
+    −2.9 dB), as the prototype predicted. Not heard yet.
 
 - **Engine 2.9.0: Match loudness and Voice focus.** The owner asked for
   Fixed to have "much more punchy" bass, sub-bass, treble and voices.
